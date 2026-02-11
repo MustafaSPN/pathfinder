@@ -33,7 +33,7 @@ controller_server:
     use_sim_time: false
 
     # Wheel odom 10Hz -> Controller 10Hz (Senkronizasyon için ideal)
-    controller_frequency: 10.0
+    controller_frequency: 25.0
 
     odom_topic: /odometry/local
 
@@ -70,7 +70,7 @@ controller_server:
 
       # HEDEF HIZ
       desired_linear_vel: 0.8 
-      max_angular_vel: 1.0
+      max_angular_vel: 4.0
       # Lookahead Tuning (Hız arttıkça burası artmalı)
       use_velocity_scaled_lookahead_dist: true
       lookahead_time: 1.5        # 0.8 m/s * 1.5 sn = 1.2m ilerisine bakar (Stabilite için artırıldı)
@@ -79,7 +79,7 @@ controller_server:
 
       # Ackermann / Araba stili sürüş için False kalmalı
       use_rotate_to_heading: true 
-      rotate_to_heading_vel: 1.0
+      rotate_to_heading_vel: 5.0
       rotate_to_heading_min_angle: 0.785
 
       # Virajlarda hız regülasyonu
@@ -89,12 +89,12 @@ controller_server:
 
       allow_reversing: false
       transform_tolerance: 1.0
-      max_angular_accel: 1.0
+      max_angular_accel: 15.0
 
 planner_server:
   ros__parameters:
     use_sim_time: false
-    expected_planner_frequency: 0.2
+    expected_planner_frequency: 1.0
     planner_plugins: ["GridBased"]
 
     # Boş haritada engelsiz rota için NavFn ideal
@@ -175,7 +175,7 @@ behavior_server:
 
     spin:
       plugin: "nav2_behaviors/Spin"
-      max_rotational_vel: 0.6
+      max_rotational_vel: 2.5
       rotational_acc_lim: 1.2
 
     backup:
@@ -208,7 +208,7 @@ waypoint_follower:
 velocity_smoother:
   ros__parameters:
     use_sim_time: false
-    smoothing_frequency: 10.0
+    smoothing_frequency: 25.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
     odom_topic: /odometry/local
@@ -216,12 +216,12 @@ velocity_smoother:
 
     # --- HIZ LIMITLERI (0.8 m/s için güncellendi) ---
     # Max hızın üzerine %10 pay bıraktık ki controller limitte takılmasın
-    max_velocity: [0.9, 0.0, 1.0] 
-    min_velocity: [0.0, 0.0, -1.0] # Geri vites limiti artırıldı
+    max_velocity: [0.9, 0.0, 4.0] 
+    min_velocity: [0.0, 0.0, -4.0] # Geri vites limiti artırıldı
 
     # İvmelenme (Hıza ulaşması için artırıldı)
-    max_accel: [1.0, 0.0, 1.0] 
-    max_decel: [-1.5, 0.0, -1.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
+    max_accel: [1.0, 0.0, 15.0] 
+    max_decel: [-1.5, 0.0, -15.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
 
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 2.0

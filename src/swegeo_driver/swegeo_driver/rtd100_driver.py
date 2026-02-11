@@ -326,8 +326,8 @@ class rtd100_driver(Node):
             sol_stat = data[0]
             heading_deg = float(data[3])
             heading_std_deg = float(data[6])
-
-            if sol_stat != "SOL_COMPUTED": return
+            # self.get_logger().info(f"Heading: {heading_deg:.2f}°,Sol Stat: {sol_stat},cov: {heading_std_deg:.10f}°")
+            if sol_stat != "SOL_COMPUTED" or heading_std_deg == 0.0: return
 
             yaw_deg = 90.0 - heading_deg 
             if yaw_deg < -180.0: yaw_deg += 360.0

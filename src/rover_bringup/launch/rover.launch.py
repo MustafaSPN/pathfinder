@@ -17,27 +17,6 @@ def generate_launch_description():
     with open(urdf_file, 'r') as infp:
         robot_desc = infp.read()
 
-    # ---------------------------------------------
-    # NAVSAT NODE TANIMINI BURAYA ALDIK (Listenin dışına)
-    # ---------------------------------------------
-    navsat_transform_node = Node(
-        package='robot_localization',
-        executable='navsat_transform_node',
-        name='navsat_transform_node',
-        output='screen',
-        parameters=[navsat_transform_config,
-                    {'yaw_offset': 0.0}], 
-        respawn=True,
-        respawn_delay=4.0,
-        remappings=[
-            ('imu', '/gps/imu'),
-            ('gps/fix', '/fix'),
-            ('odometry/filtered', '/odometry/local')
-        ],
-        arguments=['--ros-args', '--log-level', 'warn']
-    )
-
-   
 
     return LaunchDescription([
         # 1. Robot Modelini Yayınla (URDF)
@@ -67,6 +46,19 @@ def generate_launch_description():
             name='set_datum_auto',
             output='screen'
         ),
+        Node(
+            package='bno055',
+            executable='bno055',
+            name='bno055',
+            output='screen',
+            parameters=[{
+                'connection_type': 'uart',
+                'uart_port': '/dev/ttyAMA0',
+                'uart_baudrate': 115200,
+                'frame_id': 'imu_link',
+                'data_query_frequency': 35
+            }]
+        ),
         # 5. SWEGEO RTK GPS SÜRÜCÜSÜ
         Node(
             package='swegeo_driver',
@@ -80,8 +72,12 @@ def generate_launch_description():
                 'ntrip_host': '212.156.70.42', 
                 'ntrip_port': 2101,
                 'ntrip_mountpoint': 'VRSRTCM34',
-                'ntrip_user': 'K0746003602',
-                'ntrip_pass': 'GXihcS'
+                # hesap1
+                'ntrip_user': 'K0746003601',
+                'ntrip_pass': 'gLJ1PL'
+                # hesap2
+                # 'ntrip_user': 'K0746003602',
+                # 'ntrip_pass': 'GXihcS'
             }]
         ),
 
