@@ -59,7 +59,7 @@ def generate_launch_description():
                 'data_query_frequency': 35
             }]
         ),
-        # 5. SWEGEO RTK GPS SÜRÜCÜSÜ
+        # 5. SWEGEO RTK GPS Driver
         Node(
             package='swegeo_driver',
             executable='swegeo_node',
@@ -68,13 +68,14 @@ def generate_launch_description():
             parameters=[{
                 'port': '/dev/ttyUSB0',
                 'baudrate': 115200,
-                'ntrip_enable': True,
+                'message_type': 'binary', # binary or ascii
+                'ntrip_enable': True, # True or False
                 'ntrip_host': '212.156.70.42', 
                 'ntrip_port': 2101,
                 'ntrip_mountpoint': 'VRSRTCM34',
                 # hesap1
                 'ntrip_user': 'K0746003601',
-                'ntrip_pass': 'gLJ1PL'
+                'ntrip_pass': 'gLJ1PL',
                 # hesap2
                 # 'ntrip_user': 'K0746003602',
                 # 'ntrip_pass': 'GXihcS'

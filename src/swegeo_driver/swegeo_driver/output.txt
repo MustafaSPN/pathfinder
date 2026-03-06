@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/home/pi/ros2_ws/src/swegeo_driver/swegeo_driver/test_syntax.py", line 1, in <module>
+    import rclpy
+ModuleNotFoundError: No module named 'rclpy'
