@@ -14,6 +14,7 @@ bt_navigator:
     default_server_timeout: 20
     wait_for_service_timeout: 1000
     navigators: ["navigate_to_pose", "navigate_through_poses"]
+    default_nav_through_poses_bt_xml: "/root/ros2_ws/src/rover_bringup/config/my_nav_through_poses_bt.xml"
     navigate_to_pose:
       plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
     navigate_through_poses:
@@ -33,7 +34,7 @@ controller_server:
     use_sim_time: false
 
     # Wheel odom 10Hz -> Controller 10Hz (Senkronizasyon için ideal)
-    controller_frequency: 25.0
+    controller_frequency: 20.0
 
     odom_topic: /odometry/local
 
@@ -61,7 +62,7 @@ controller_server:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
       # 0.8 m/s ile gelen robotun tam nokta durması zordur, 0.6m makul
-      xy_goal_tolerance: 0.3
+      xy_goal_tolerance: 0.5
       yaw_goal_tolerance: 3.14 # Yön fark etmez
 
     # --- PURE PURSUIT AYARLARI (0.8 m/s İçin Optimize Edildi) ---
@@ -73,13 +74,13 @@ controller_server:
       max_angular_vel: 4.0
       # Lookahead Tuning (Hız arttıkça burası artmalı)
       use_velocity_scaled_lookahead_dist: true
-      lookahead_time: 1.5        # 0.8 m/s * 1.5 sn = 1.2m ilerisine bakar (Stabilite için artırıldı)
-      min_lookahead_dist: 1.0    # Durma mesafesi kadar
-      max_lookahead_dist: 2.0    # Düzlükte daha ileriye baksın
+      lookahead_time: 2.5        # S çizmeyi ve düz yoldaki salınımı önlemek için 1.5'ten 2.5'a çıkarıldı
+      min_lookahead_dist: 1.5    # Başlangıçta hedefe daha yumuşak yönelmesi için limit artırıldı
+      max_lookahead_dist: 3.5    # Düzlükte daha uzağa bakarak rotayı düzleştirir
 
       # Ackermann / Araba stili sürüş için False kalmalı
       use_rotate_to_heading: true 
-      rotate_to_heading_vel: 5.0
+      rotate_to_heading_vel: 2.0
       rotate_to_heading_min_angle: 0.785
 
       # Virajlarda hız regülasyonu
@@ -208,7 +209,7 @@ waypoint_follower:
 velocity_smoother:
   ros__parameters:
     use_sim_time: false
-    smoothing_frequency: 25.0
+    smoothing_frequency: 20.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
     odom_topic: /odometry/local

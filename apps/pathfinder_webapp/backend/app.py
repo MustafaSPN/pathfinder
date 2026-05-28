@@ -21,8 +21,6 @@ from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses
 from visualization_msgs.msg import Marker, MarkerArray
-# (Mission endpointi şimdilik placeholder)
-# from nav2_msgs.action import FollowWaypoints
 
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
 
@@ -79,7 +77,7 @@ class WebBridgeNode(Node):
         # GPS status tracking (NavSatFix.status)
         self._gps_status_code: Optional[int] = None
         self._gps_status_service: Optional[int] = None
-        self._gps_status_label: Optional[str] = None  # friendly label like 'RTK Fixed', 'RTK Float', '3D Fix'
+        self._gps_status_label: Optional[str] = None  # friendly label like 'RTK FIX', 'RTK Float', '3D FIX'
         self._gps_ts: Optional[float] = None  # time.time() of last received NavSatFix
 
         self._trace: List[Dict[str, float]] = []
@@ -92,6 +90,7 @@ class WebBridgeNode(Node):
         self.create_subscription(Imu, self.heading_topic, self._on_heading, 10)  # just to keep the topic alive
         self.create_subscription(NavPath, '/plan', self._on_plan, 10)
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
+        self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
         self._nav_client = ActionClient(self, NavigateThroughPoses, 'navigate_through_poses')
         self._current_goal_handle = None
 
@@ -123,12 +122,12 @@ class WebBridgeNode(Node):
         try:
             # Direct mapping from NavSatStatus when set by driver
             if self._gps_status_code == NavSatStatus.STATUS_GBAS_FIX:
-                label = "RTK Fixed"
+                label = "RTK FIX"
             elif self._gps_status_code == NavSatStatus.STATUS_SBAS_FIX:
                 label = "RTK Float"
             elif self._gps_status_code == NavSatStatus.STATUS_FIX:
-                label = "3D Fix"
-            elif self._gps_status_code == -1:
+                label = "3D FIX"
+            elif self._gps_status_code == NavSatStatus.STATUS_NO_FIX:
                 label = "No Fix"
 
             # Otherwise, fall back to covariance heuristic (driver sets covariance for BESTPOSA/GGA)
@@ -142,7 +141,7 @@ class WebBridgeNode(Node):
                 if cov0 is not None and cov0 > 0:
                     std_m = math.sqrt(cov0)
                     if std_m < 0.2:
-                        label = "RTK Fixed"
+                        label = "RTK FIX"
                     elif std_m < 3.0:
                         label = "RTK Float"
 
@@ -423,29 +422,39 @@ class WebBridgeNode(Node):
 
         self.get_logger().info(f"{len(waypoints)} noktalı görev hazırlanıyor...")
 
-        # BURADA NavigateThroughPoses KULLANIYORUZ
+        # NavigateThroughPoses: tüm noktaları tek rota olarak işler, durmadan geçer
         goal_msg = NavigateThroughPoses.Goal()
         
         # 2. Tüm noktaları dönüştür
         valid_points = 0
+        map_points = []
+        
         for i, wp in enumerate(waypoints):
             lat = wp.get('lat')
             lon = wp.get('lon')
-            
-            # Servisten koordinat çevir (Await ile bekle)
             map_x, map_y = await self.get_map_coordinates(lat, lon)
             self.get_logger().info(f"Dönüşüm Kontrolü: Giriş(Lat:{lat}, Lon:{lon}) -> Çıkış(X:{map_x}, Y:{map_y})")
-            if map_x is None:
-                self.get_logger().warn(f"Waypoint #{i} ({lat}, {lon}) dönüştürülemedi, atlanıyor.")
-                continue
+            if map_x is not None:
+                map_points.append({'x': map_x, 'y': map_y})
 
-            # Pose oluştur
+        for i, pt in enumerate(map_points):
             pose = PoseStamped()
             pose.header.frame_id = 'map'
             pose.header.stamp = self.get_clock().now().to_msg()
-            pose.pose.position.x = map_x
-            pose.pose.position.y = map_y
-            pose.pose.orientation.w = 1.0 # Varsayılan yönelim
+            pose.pose.position.x = pt['x']
+            pose.pose.position.y = pt['y']
+            
+            # Sonraki noktaya bakacak şekilde yaw hesapla
+            yaw = 0.0
+            if i < len(map_points) - 1:
+                next_pt = map_points[i+1]
+                yaw = math.atan2(next_pt['y'] - pt['y'], next_pt['x'] - pt['x'])
+            elif valid_points > 0: # Son nokta için önceki açıyı koru
+                prev_pt = map_points[i-1]
+                yaw = math.atan2(pt['y'] - prev_pt['y'], pt['x'] - prev_pt['x'])
+                
+            pose.pose.orientation.z = math.sin(yaw / 2.0)
+            pose.pose.orientation.w = math.cos(yaw / 2.0)
             
             goal_msg.poses.append(pose)
             valid_points += 1
@@ -510,6 +519,13 @@ class WebBridgeNode(Node):
         self._mission_state = "MISSION_CANCELLED"
         # Handle'ı sıfırla ki tekrar iptal etmeye çalışmayalım
         self._current_goal_handle = None
+
+    def publish_cmd_vel_joy(self, linear_x: float, angular_z_deg: float):
+        """Publish a Twist on /cmd_vel_joy. angular_z_deg is in deg/s, converted to rad/s."""
+        msg = Twist()
+        msg.linear.x = float(linear_x)
+        msg.angular.z = float(angular_z_deg) * math.pi / 180.0
+        self.cmd_vel_joy_pub.publish(msg)
 
 ros_node: Optional[WebBridgeNode] = None
 ros_spin_task: Optional[asyncio.Task] = None
@@ -580,4 +596,15 @@ async def api_cancel():
 async def api_clear_trace():
     if ros_node:
         ros_node.clear_trace()
+    return {"ok": True}
+
+
+@app.post("/api/cmd_vel_joy")
+async def api_cmd_vel_joy(payload: Dict[str, Any]):
+    linear = float(payload.get("linear", 0.0))
+    angular = float(payload.get("angular", 0.0))
+    # Auto-cancel any active Nav2 mission when manual input is sent
+    if ros_node._current_goal_handle is not None:
+        await ros_node.cancel_mission()
+    ros_node.publish_cmd_vel_joy(linear, angular)
     return {"ok": True}
