@@ -978,6 +978,10 @@ Example:
             <div id="wpList" class="wp-list"></div>
 
             <div class="btn-row" style="margin-top:10px;">
+              <button class="btn-ghost" id="addCurrentWpBtn" style="flex:1;">📍 Mevcut Konumu Ekle</button>
+            </div>
+
+            <div class="btn-row" style="margin-top:10px;">
               <button class="btn-primary" id="sendBtn">Send Mission</button>
               <button id="cancelBtn">Cancel Mission</button>
             </div>
@@ -1372,6 +1376,28 @@ Example:
 
       log("I", `Added waypoint: ${line}`);
     });
+    // Mevcut robot konumunu sıradaki waypoint olarak ekle
+    $("addCurrentWpBtn").onclick = () => {
+      const lat = robot.lat;
+      const lon = robot.lon;
+      if (!lastTelemetryMs || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+        log("W", "Mevcut konum henüz alınamadı (GPS bekleniyor).");
+        return;
+      }
+      const ta = $("wps");
+      const line = `${lat.toFixed(7)},${lon.toFixed(7)}`;
+      ta.value = ta.value.trim() ? (ta.value.trim() + "\n" + line) : line;
+      renderWaypointsOnMap();
+      renderWaypointList();
+
+      const wpListEl = $("wpList");
+      if (wpListEl) {
+        requestAnimationFrame(() => { wpListEl.scrollTop = wpListEl.scrollHeight; });
+      }
+
+      log("I", `Mevcut konum waypoint olarak eklendi: ${line}`);
+    };
+
     // Opsiyonel: Kullanıcı haritayı eliyle kaydırırsa takibi bırak
     map.on('dragstart', () => {
       const cb = $("autoCenterCheck");

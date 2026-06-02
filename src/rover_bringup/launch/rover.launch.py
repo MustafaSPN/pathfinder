@@ -68,14 +68,24 @@ def generate_launch_description():
             parameters=[{
                 'port': '/dev/ttyUSB0',
                 'baudrate': 115200,
-                'message_type': 'binary', # binary or ascii
+                'message_type': 'ascii', # binary or ascii
                 'ntrip_enable': True, # True or False
-                'ntrip_host': '212.156.70.42', 
-                'ntrip_port': 2101,
-                'ntrip_mountpoint': 'VRSRTCM34',
+                # swe
+                'ntrip_host': 'nrtk-swepos.lm.se', 
+                'ntrip_port': 80,
+                'ntrip_mountpoint': 'MSM_GNSS',
+                'ntrip_user': 'volvo5',
+                'ntrip_pass': 'volvo55',
+                
+
+
+                # tr
+                # 'ntrip_host': '212.156.70.42', 
+                # 'ntrip_port': 2101,
+                # 'ntrip_mountpoint': 'VRSRTCM34',
                 # hesap1
-                'ntrip_user': 'K0746003601',
-                'ntrip_pass': 'gLJ1PL',
+                # 'ntrip_user': 'K0746003601',
+                # 'ntrip_pass': 'gLJ1PL',
                 # hesap2
                 # 'ntrip_user': 'K0746003602',
                 # 'ntrip_pass': 'GXihcS'
@@ -108,7 +118,10 @@ def generate_launch_description():
         remappings=[
             ('imu', '/gps/imu'),
             ('gps/fix', '/fix'),
-            ('odometry/filtered', '/odometry/local')
+            # KANONIK dual-EKF: navsat GLOBAL (map) ciktisini referans alir ki
+            # /odometry/gps map frame'inde olsun. /odometry/local (odom) verilirse
+            # GPS odom frame'inde cikar, map EKF'e geri beslenip runaway yapar.
+            ('odometry/filtered', '/odometry/global')
         ],
         arguments=['--ros-args', '--log-level', 'warn']
         ),  

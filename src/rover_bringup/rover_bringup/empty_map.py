@@ -19,11 +19,14 @@ class EmptyMapPublisher(Node):
         
         # Harita özelliklerini ayarla
         self.map_resolution = 0.5  # Her piksel 50cm (0.5 metre)
-        self.map_size_m = 1000.0    # 1000 metre genişlik
-        
+        # 1000m (2000x2000=4M hucre) Pi'yi boguyordu: planner 0.65Hz, EKF/
+        # controller update rate kaciriyordu. Harita zaten bos -> 100m yeter.
+        # 100m = 200x200 = 40k hucre (100x daha hafif). +-50m calisma alani.
+        self.map_size_m = 100.0
+
         # Grid Boyutu (Piksel cinsinden)
-        self.grid_width = int(self.map_size_m / self.map_resolution)  # 1000 piksel
-        self.grid_height = int(self.map_size_m / self.map_resolution) # 1000 piksel
+        self.grid_width = int(self.map_size_m / self.map_resolution)  # 200 piksel
+        self.grid_height = int(self.map_size_m / self.map_resolution) # 200 piksel
 
         timer_period = 2.0  # Her 2 saniyede bir yayınla (Map statik olduğu için sık basmaya gerek yok)
         self.timer = self.create_timer(timer_period, self.timer_callback)
