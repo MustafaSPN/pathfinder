@@ -1,6 +1,6 @@
 navsat_transform:
   ros__parameters:
-    frequency: 10.0
+    frequency: 20.0   # GNSS 20Hz geliyor
     delay: 0.0
 
     # We use GNSS heading (not magnetometer)

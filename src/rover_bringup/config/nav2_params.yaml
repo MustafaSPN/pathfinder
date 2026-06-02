@@ -1,7 +1,9 @@
 # ==========================================
-# NAV2 PARAMS - OPTIMIZED FOR 0.8 m/s
-# System: GPS + Wheel Odom (10Hz) + No Lidar
-# Controller: Regulated Pure Pursuit
+# NAV2 PARAMS - OPTIMIZED FOR 0.5 m/s
+# Vehicle: TRACKED (PALETLI) - Differential / Skid-steer drive
+#          1.0m x 0.74m x 0.41m, track separation 0.625m
+# System: GPS (20Hz) + Wheel Odom + No Lidar
+# Controller: Regulated Pure Pursuit (in-place rotation enabled)
 # ==========================================
 
 bt_navigator:
@@ -61,36 +63,36 @@ controller_server:
     goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      # 0.8 m/s ile gelen robotun tam nokta durması zordur, 0.6m makul
-      xy_goal_tolerance: 0.5
+      # 0.5 m/s ile daha hassas durabilir
+      xy_goal_tolerance: 0.4
       yaw_goal_tolerance: 3.14 # Yön fark etmez
 
-    # --- PURE PURSUIT AYARLARI (0.8 m/s İçin Optimize Edildi) ---
+    # --- PURE PURSUIT AYARLARI (0.5 m/s, Paletli/Diff-drive İçin) ---
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
       # HEDEF HIZ
-      desired_linear_vel: 0.8 
-      max_angular_vel: 4.0
-      # Lookahead Tuning (Hız arttıkça burası artmalı)
+      desired_linear_vel: 0.5
+      max_angular_vel: 1.0
+      # Lookahead Tuning (Hıza göre ölçekli)
       use_velocity_scaled_lookahead_dist: true
-      lookahead_time: 2.5        # S çizmeyi ve düz yoldaki salınımı önlemek için 1.5'ten 2.5'a çıkarıldı
-      min_lookahead_dist: 1.5    # Başlangıçta hedefe daha yumuşak yönelmesi için limit artırıldı
-      max_lookahead_dist: 3.5    # Düzlükte daha uzağa bakarak rotayı düzleştirir
+      lookahead_time: 1.5
+      min_lookahead_dist: 0.6    # Paletli araç daha keskin dönebilir
+      max_lookahead_dist: 2.0
 
-      # Ackermann / Araba stili sürüş için False kalmalı
-      use_rotate_to_heading: true 
-      rotate_to_heading_vel: 2.0
+      # Diff-drive (paletli) yerinde dönebilir -> TRUE
+      use_rotate_to_heading: true
+      rotate_to_heading_vel: 0.8
       rotate_to_heading_min_angle: 0.785
 
       # Virajlarda hız regülasyonu
       use_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_radius: 0.9
-      regulated_linear_scaling_min_speed: 0.0 # Virajda çok yavaşlamasın (0.4 m/s altına inmez)
+      regulated_linear_scaling_min_radius: 0.5
+      regulated_linear_scaling_min_speed: 0.0
 
       allow_reversing: false
       transform_tolerance: 1.0
-      max_angular_accel: 15.0
+      max_angular_accel: 3.0
 
 planner_server:
   ros__parameters:
@@ -130,6 +132,9 @@ global_costmap:
       track_unknown_space: false
       rolling_window: false
       always_send_full_costmap: true
+      # Paletli araç gövdesi: 1.0m (X) x 0.74m (Y), base_link merkez
+      footprint: "[[0.5, 0.37], [0.5, -0.37], [-0.5, -0.37], [-0.5, 0.37]]"
+      footprint_padding: 0.05
       plugins: ["static_layer", "inflation_layer"]
 
       static_layer:
@@ -139,7 +144,7 @@ global_costmap:
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.5 # Biraz artırıldı (Güvenlik)
+        inflation_radius: 0.7 # Çevrel yarıçap (~0.62m) üstünde güvenlik payı
         cost_scaling_factor: 3.0
 
 local_costmap:
@@ -156,11 +161,14 @@ local_costmap:
       resolution: 0.5
       track_unknown_space: false
       always_send_full_costmap: true
+      # Paletli araç gövdesi: 1.0m (X) x 0.74m (Y), base_link merkez
+      footprint: "[[0.5, 0.37], [0.5, -0.37], [-0.5, -0.37], [-0.5, 0.37]]"
+      footprint_padding: 0.05
       plugins: ["inflation_layer"]
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.5
+        inflation_radius: 0.7
         cost_scaling_factor: 3.0
 
 # ==========================
@@ -176,13 +184,13 @@ behavior_server:
 
     spin:
       plugin: "nav2_behaviors/Spin"
-      max_rotational_vel: 2.5
-      rotational_acc_lim: 1.2
+      max_rotational_vel: 1.0
+      rotational_acc_lim: 1.0
 
     backup:
       plugin: "nav2_behaviors/BackUp"
-      backup_dist: 0.50  # Biraz daha fazla geri gitsin
-      backup_speed: 0.5  # Geri gitme hızı artırıldı
+      backup_dist: 0.50
+      backup_speed: 0.3  # 0.5 m/s hedefe uygun yumuşak geri gitme
       time_allowance: 10.0
 
     wait:
@@ -215,14 +223,14 @@ velocity_smoother:
     odom_topic: /odometry/local
     odom_duration: 0.2
 
-    # --- HIZ LIMITLERI (0.8 m/s için güncellendi) ---
-    # Max hızın üzerine %10 pay bıraktık ki controller limitte takılmasın
-    max_velocity: [0.9, 0.0, 4.0] 
-    min_velocity: [0.0, 0.0, -4.0] # Geri vites limiti artırıldı
+    # --- HIZ LIMITLERI (0.5 m/s hedef için) ---
+    # Max hızın üzerine ~%10 pay bıraktık ki controller limitte takılmasın
+    max_velocity: [0.55, 0.0, 1.0]
+    min_velocity: [-0.3, 0.0, -1.0] # Geri (backup) ve yerinde dönüş limiti
 
-    # İvmelenme (Hıza ulaşması için artırıldı)
-    max_accel: [1.0, 0.0, 15.0] 
-    max_decel: [-1.5, 0.0, -15.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
+    # İvmelenme (paletli araç için yumuşak)
+    max_accel: [0.6, 0.0, 2.0]
+    max_decel: [-0.8, 0.0, -2.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
 
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 2.0

@@ -2,7 +2,7 @@ ekf_filter_node_map:
   ros__parameters:
     # --- GENEL AYARLAR ---
     frequency: 30.0               # Çıktı hızı yüksek olmalı (TF için)
-    sensor_timeout: 0.25          # 5Hz GPS için güvenli sınır
+    sensor_timeout: 0.2           # 20Hz GPS (0.05s) için güvenli sınır
     two_d_mode: true
 
     transform_time_offset: 0.0
@@ -55,12 +55,11 @@ ekf_filter_node_map:
     imu0_relative: true
     imu0_remove_gravitational_acceleration: false
     # ======================================================
-    # 3) GPS POZİSYONU (Navsat Transform Çıktısı - 5 Hz)
-    #    HATA DÜZELTİLDİ: "gps0" yerine "odom1" yapıldı.
+    # 3) GPS POZİSYONU (Navsat Transform Çıktısı - 20 Hz)
     # ======================================================
     gps0: /odometry/gps
-    gps0_queue_size: 2
-    gps0_nodelay: false # 5Hz yavaş olduğu için delay olabilir
+    gps0_queue_size: 5
+    gps0_nodelay: true # 20Hz hızlı geliyor, gecikme istemiyoruz
 
     # Sadece X ve Y (Konum)
     gps0_config: [true,  true,  false,
@@ -73,12 +72,12 @@ ekf_filter_node_map:
     gps0_relative: false
 
     # ======================================================
-    # 4) GPS HEADING (Dual Antenna - Mutlak Yön - 5 Hz)
+    # 4) GPS HEADING (Dual Antenna - Mutlak Yön - 20 Hz)
     #    Buradan robotun pusula yönünü alıyoruz.
     # ======================================================
     imu1: /gps/imu
-    imu1_queue_size: 2
-    imu1_nodelay: false
+    imu1_queue_size: 5
+    imu1_nodelay: true
 
     # Sadece Yaw (Mutlak Yön)
     imu1_config: [false, false, false,

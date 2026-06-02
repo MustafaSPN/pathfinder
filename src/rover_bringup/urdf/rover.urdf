@@ -14,11 +14,12 @@
   </material>
 
   <!-- Base Link: Geometric Center of the Chassis -->
+  <!-- TRACKED (PALETLI) VEHICLE: Length 1.0m x Width 0.74m x Height 0.41m -->
   <link name="base_link">
     <visual>
       <geometry>
-        <!-- Chassis Box: 50cm x 40cm x 17cm -->
-        <box size="0.5 0.4 0.17"/>
+        <!-- Chassis Box: 100cm x 74cm x 41cm -->
+        <box size="1.0 0.74 0.41"/>
       </geometry>
       <material name="blue"/>
       <origin xyz="0 0 0" rpy="0 0 0"/>
@@ -34,7 +35,8 @@
   </joint>
 
   <!-- gps_link -->
-  <!-- Previous config: Relative to Geometric Center: +0.39m -->
+  <!-- GNSS antenna: lateral center, rear-most, highest point of the chassis.
+       Rear edge X = -0.5 (length 1.0), lateral center Y = 0, top Z = +0.205 (height 0.41) -->
   <link name="gps_link">
     <visual>
       <geometry>
@@ -47,12 +49,12 @@
   <joint name="gps_joint" type="fixed">
     <parent link="base_link"/>
     <child link="gps_link"/>
-    <origin xyz="0.39 0 0.1" rpy="0 0 0"/>
+    <origin xyz="-0.5 0 0.205" rpy="0 0 0"/>
   </joint>
 
   <!-- imu_link -->
-  <!-- 10cm inside from front. Front is at +0.25 (since length is 0.5).
-       Position: 0.25 - 0.10 = 0.15 -->
+  <!-- From the vehicle's exact center: 1.5cm to the LEFT (+Y), 7cm FORWARD (+X),
+       at the highest point (top Z = +0.205). -->
   <link name="imu_link">
     <visual>
       <geometry>
@@ -65,79 +67,47 @@
   <joint name="imu_joint" type="fixed">
     <parent link="base_link"/>
     <child link="imu_link"/>
-    <origin xyz="0.15 0 0.1" rpy="0 0 0"/>
+    <origin xyz="0.07 0.015 0.205" rpy="0 0 0"/>
   </joint>
 
-  <!-- Front Left Wheel -->
-  <link name="front_left_wheel">
+  <!-- ============================================================
+       TRACKS (PALETLER) - Differential / Skid-steer drive
+       Track-to-track separation (centerline) = 0.625m  ->  Y = +/-0.3125
+       This separation is the effective wheel_separation for diff drive.
+       ============================================================ -->
+
+  <!-- Left Track -->
+  <link name="left_track">
     <visual>
       <geometry>
-        <cylinder radius="0.096" length="0.07"/>
+        <box size="0.9 0.12 0.2"/>
       </geometry>
       <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
     </visual>
   </link>
 
-  <joint name="front_left_wheel_joint" type="fixed">
+  <joint name="left_track_joint" type="fixed">
     <parent link="base_link"/>
-    <child link="front_left_wheel"/>
-    <origin xyz="0.15 0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <child link="left_track"/>
+    <origin xyz="0 0.3125 -0.155" rpy="0 0 0"/>
   </joint>
 
-  <!-- Front Right Wheel -->
-  <link name="front_right_wheel">
+  <!-- Right Track -->
+  <link name="right_track">
     <visual>
       <geometry>
-        <cylinder radius="0.096" length="0.07"/>
+        <box size="0.9 0.12 0.2"/>
       </geometry>
       <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
     </visual>
   </link>
 
-  <joint name="front_right_wheel_joint" type="fixed">
+  <joint name="right_track_joint" type="fixed">
     <parent link="base_link"/>
-    <child link="front_right_wheel"/>
-    <origin xyz="0.15 -0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
-  </joint>
-
-  <!-- Rear Left Wheel -->
-  <link name="rear_left_wheel">
-    <visual>
-      <geometry>
-        <cylinder radius="0.096" length="0.07"/>
-      </geometry>
-      <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-    </visual>
-  </link>
-
-  <joint name="rear_left_wheel_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="rear_left_wheel"/>
-    <origin xyz="-0.15 0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
-  </joint>
-
-  <!-- Rear Right Wheel -->
-  <link name="rear_right_wheel">
-    <visual>
-      <geometry>
-        <cylinder radius="0.096" length="0.07"/>
-      </geometry>
-      <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-    </visual>
-  </link>
-
-  <joint name="rear_right_wheel_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="rear_right_wheel"/>
-    <origin xyz="-0.15 -0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <child link="right_track"/>
+    <origin xyz="0 -0.3125 -0.155" rpy="0 0 0"/>
   </joint>
 
 </robot>
