@@ -19,7 +19,7 @@ from geographic_msgs.msg import GeoPoint
 from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
-from nav2_msgs.action import NavigateThroughPoses
+from nav2_msgs.action import NavigateThroughPoses, FollowPath
 from visualization_msgs.msg import Marker, MarkerArray
 
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
@@ -61,6 +61,13 @@ class WebBridgeNode(Node):
         self.odom_topic = self.declare_parameter("odom_topic", "/odometry/local").value
         self.cmd_vel_topic = self.declare_parameter("cmd_vel_topic", "/cmd_vel_stop").value
         self.heading_topic = self.declare_parameter("heading_topic", "/gps/imu").value
+
+        # GOREV MODU:
+        #   True  = NavigateThroughPoses (eski: NavFn planner + BT replan)
+        #   False = FollowPath (YENI: planner YOK, WP'ler arasi birebir duz cizgi
+        #           enterpole edilip dogrudan controller'a verilir -> replan/hipotenus
+        #           kaynakli cizgiden sapma ortadan kalkar)
+        self.use_planner_mission = self.declare_parameter("use_planner_mission", False).value
         self.fromll_client = self.create_client(FromLL, '/fromLL')
         self.toll_client = self.create_client(ToLL, '/toLL')
         self.marker_pub = self.create_publisher(MarkerArray, '/waypoint_markers', 10)
@@ -95,6 +102,10 @@ class WebBridgeNode(Node):
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
         self._nav_client = ActionClient(self, NavigateThroughPoses, 'navigate_through_poses')
+        self._follow_client = ActionClient(self, FollowPath, 'follow_path')
+        # Duz cizgi modunda planner olmadigi icin /plan'i biz yayinliyoruz
+        # (webui rota cizgisi + mission_logger bundan besleniyor)
+        self.plan_pub = self.create_publisher(NavPath, '/plan', 10)
         self._current_goal_handle = None
 
         # Emergency stop state: when True publish zero cmd_vel continuously
@@ -423,24 +434,69 @@ class WebBridgeNode(Node):
             self.get_logger().error(f"Servis çağrısı hatası: {e}")
             return None, None
 
+    def _make_pose(self, x, y, yaw):
+        pose = PoseStamped()
+        pose.header.frame_id = 'map'
+        pose.header.stamp = self.get_clock().now().to_msg()
+        pose.pose.position.x = x
+        pose.pose.position.y = y
+        pose.pose.orientation.z = math.sin(yaw / 2.0)
+        pose.pose.orientation.w = math.cos(yaw / 2.0)
+        return pose
+
+    def _build_wp_poses(self, map_points):
+        """WP listesinden, her biri sonraki noktaya bakan PoseStamped listesi."""
+        poses = []
+        for i, pt in enumerate(map_points):
+            yaw = 0.0
+            if i < len(map_points) - 1:
+                nxt = map_points[i + 1]
+                yaw = math.atan2(nxt['y'] - pt['y'], nxt['x'] - pt['x'])
+            elif i > 0:
+                prv = map_points[i - 1]
+                yaw = math.atan2(pt['y'] - prv['y'], pt['x'] - prv['x'])
+            poses.append(self._make_pose(pt['x'], pt['y'], yaw))
+        return poses
+
+    def _build_straight_path(self, map_points, step=0.3):
+        """
+        WP'ler arasi BIREBIR duz cizgi: poligonu 'step' araliklarla enterpole eder.
+        Planner yok -> hipotenus/replan sapmasi yok; RPP cizgiden sapinca
+        cizgiye GERI DONER (asil istenen davranis).
+        """
+        path = NavPath()
+        path.header.frame_id = 'map'
+        path.header.stamp = self.get_clock().now().to_msg()
+        for i in range(len(map_points) - 1):
+            a, b = map_points[i], map_points[i + 1]
+            seg_dx, seg_dy = b['x'] - a['x'], b['y'] - a['y']
+            seg_len = math.hypot(seg_dx, seg_dy)
+            if seg_len < 1e-6:
+                continue
+            yaw = math.atan2(seg_dy, seg_dx)
+            n = max(1, int(seg_len / step))
+            for k in range(n):
+                f = k / n
+                path.poses.append(self._make_pose(a['x'] + f * seg_dx,
+                                                  a['y'] + f * seg_dy, yaw))
+        # son nokta
+        last = map_points[-1]
+        prev = map_points[-2] if len(map_points) > 1 else last
+        end_yaw = math.atan2(last['y'] - prev['y'], last['x'] - prev['x'])
+        path.poses.append(self._make_pose(last['x'], last['y'], end_yaw))
+        return path
+
     async def send_mission_latlon(self, waypoints: List[Dict[str, float]]):
         """
-        Waypoint listesini alır, dönüştürür ve Nav2'ye gönderir.
+        Waypoint listesini alır, dönüştürür ve göreve başlatır.
+        use_planner_mission=True  -> NavigateThroughPoses (planner + BT)
+        use_planner_mission=False -> FollowPath (duz cizgi, planner yok)
         """
-        # 1. Action Client Kontrolü
-        if not self._nav_client.wait_for_server(timeout_sec=2.0):
-            self.get_logger().error("Nav2 Action Server (/navigate_through_poses) bulunamadı!")
-            raise RuntimeError("Nav2 sistemi hazır değil. (Simülasyon veya Robot açık mı?)")
+        self.get_logger().info(f"{len(waypoints)} noktalı görev hazırlanıyor "
+                               f"(mod: {'PLANNER' if self.use_planner_mission else 'DUZ CIZGI'})...")
 
-        self.get_logger().info(f"{len(waypoints)} noktalı görev hazırlanıyor...")
-
-        # NavigateThroughPoses: tüm noktaları tek rota olarak işler, durmadan geçer
-        goal_msg = NavigateThroughPoses.Goal()
-        
-        # 2. Tüm noktaları dönüştür
-        valid_points = 0
+        # 1. Tüm noktaları map koordinatına dönüştür
         map_points = []
-        
         for i, wp in enumerate(waypoints):
             lat = wp.get('lat')
             lon = wp.get('lon')
@@ -449,44 +505,57 @@ class WebBridgeNode(Node):
             if map_x is not None:
                 map_points.append({'x': map_x, 'y': map_y})
 
-        for i, pt in enumerate(map_points):
-            pose = PoseStamped()
-            pose.header.frame_id = 'map'
-            pose.header.stamp = self.get_clock().now().to_msg()
-            pose.pose.position.x = pt['x']
-            pose.pose.position.y = pt['y']
-            
-            # Sonraki noktaya bakacak şekilde yaw hesapla
-            yaw = 0.0
-            if i < len(map_points) - 1:
-                next_pt = map_points[i+1]
-                yaw = math.atan2(next_pt['y'] - pt['y'], next_pt['x'] - pt['x'])
-            elif valid_points > 0: # Son nokta için önceki açıyı koru
-                prev_pt = map_points[i-1]
-                yaw = math.atan2(pt['y'] - prev_pt['y'], pt['x'] - prev_pt['x'])
-                
-            pose.pose.orientation.z = math.sin(yaw / 2.0)
-            pose.pose.orientation.w = math.cos(yaw / 2.0)
-            
-            goal_msg.poses.append(pose)
-            valid_points += 1
-
-        if valid_points == 0:
+        if not map_points:
             raise RuntimeError("Hiçbir waypoint geçerli bir harita koordinatına dönüştürülemedi!")
 
-        self.get_logger().info(f"Nav2'ye {valid_points} noktalı görev gönderiliyor...")
+        wp_poses = self._build_wp_poses(map_points)
 
-        self.publish_markers(goal_msg)
-        send_goal_future = self._nav_client.send_goal_async(goal_msg)
+        # RViz/logger markerlari (her iki modda da WP'ler yayinlanir)
+        from types import SimpleNamespace
+        self.publish_markers(SimpleNamespace(poses=wp_poses))
+
+        if self.use_planner_mission:
+            # ============ ESKI MOD: NavigateThroughPoses ============
+            if not self._nav_client.wait_for_server(timeout_sec=2.0):
+                self.get_logger().error("Nav2 Action Server (/navigate_through_poses) bulunamadı!")
+                raise RuntimeError("Nav2 sistemi hazır değil. (Simülasyon veya Robot açık mı?)")
+
+            goal_msg = NavigateThroughPoses.Goal()
+            goal_msg.poses = wp_poses
+            self.get_logger().info(f"Nav2'ye {len(wp_poses)} noktalı görev gönderiliyor (planner)...")
+            send_goal_future = self._nav_client.send_goal_async(goal_msg)
+        else:
+            # ============ YENI MOD: FollowPath (duz cizgi) ============
+            if not self._follow_client.wait_for_server(timeout_sec=2.0):
+                self.get_logger().error("FollowPath Action Server (/follow_path) bulunamadı!")
+                raise RuntimeError("Controller server hazır değil. (Robot açık mı?)")
+
+            # Robotun mevcut konumunu yolun basina ekle (GPS'ten cevir);
+            # olmazsa yol ilk WP'den baslar (RPP en yakin noktadan devam eder).
+            pts = list(map_points)
+            if self._lat and self._lon:
+                rx, ry = await self.get_map_coordinates(self._lat, self._lon)
+                if rx is not None:
+                    pts.insert(0, {'x': rx, 'y': ry})
+
+            path = self._build_straight_path(pts)
+            self.plan_pub.publish(path)   # webui + logger icin
+            goal_msg = FollowPath.Goal()
+            goal_msg.path = path
+            goal_msg.controller_id = 'FollowPath'
+            goal_msg.goal_checker_id = 'goal_checker'
+            self.get_logger().info(
+                f"Controller'a {len(path.poses)} noktalı DUZ CIZGI yolu gönderiliyor...")
+            send_goal_future = self._follow_client.send_goal_async(goal_msg)
 
         while not send_goal_future.done():
             await asyncio.sleep(0.02)
 
-        # 4. Sonucu İşle
+        # Sonucu İşle
         goal_handle = send_goal_future.result()
 
         if not goal_handle.accepted:
-            self.get_logger().error('Görev Nav2 tarafından reddedildi!')
+            self.get_logger().error('Görev reddedildi!')
             self._mission_state = "MISSION_REJECTED"
             return
 
