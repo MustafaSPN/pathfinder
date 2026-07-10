@@ -60,7 +60,7 @@ def generate_launch_description():
             }]
         ),
         # 5. SWEGEO RTK GPS Driver
-        Node(
+       Node(
             package='swegeo_driver',
             executable='swegeo_node',
             name='swegeo_gps_driver',
@@ -68,19 +68,30 @@ def generate_launch_description():
             parameters=[{
                 'port': '/dev/ttyUSB0',
                 'baudrate': 115200,
-                'message_type': 'binary', # binary or ascii
+                'message_type': 'ascii', # binary or ascii
                 'ntrip_enable': True, # True or False
-                'ntrip_host': '212.156.70.42', 
-                'ntrip_port': 2101,
-                'ntrip_mountpoint': 'VRSRTCM34',
+                # swe
+                'ntrip_host': 'nrtk-swepos.lm.se', 
+                'ntrip_port': 80,
+                'ntrip_mountpoint': 'MSM_GNSS',
+                'ntrip_user': 'volvo5',
+                'ntrip_pass': 'volvo55',
+                
+
+
+                # tr
+                # 'ntrip_host': '212.156.70.42', 
+                # 'ntrip_port': 2101,
+                # 'ntrip_mountpoint': 'VRSRTCM34',
                 # hesap1
-                'ntrip_user': 'K0746003601',
-                'ntrip_pass': 'gLJ1PL',
+                # 'ntrip_user': 'K0746003601',
+                # 'ntrip_pass': 'gLJ1PL',
                 # hesap2
                 # 'ntrip_user': 'K0746003602',
                 # 'ntrip_pass': 'GXihcS'
             }]
         ),
+
 
         # ---------------------------------------------
         # 3. LOKAL EKF 

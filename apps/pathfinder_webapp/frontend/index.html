@@ -1442,12 +1442,12 @@ Example:
         }
       } catch (e) { }
 
-      // Trace handling
+      // Trace handling: backend tam izi tutar (mesafe filtreli).
+      // Kirpma YOK - iz sadece Clear butonu ile silinir.
       if (Array.isArray(msg.trace)) {
-        trace = msg.trace.slice(-800);
+        trace = msg.trace;
       } else if (Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
         trace.push({ lat: robot.lat, lon: robot.lon });
-        if (trace.length > 800) trace = trace.slice(-800);
       }
       traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
 
@@ -1455,14 +1455,6 @@ Example:
       if (Array.isArray(msg.path)) {
         navPathLine.setLatLngs(msg.path.map(p => [p.lat, p.lon]));
       }
-      // Trace handling (mevcut kodunuz)
-      if (Array.isArray(msg.trace)) {
-        trace = msg.trace.slice(-800);
-      } else if (Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
-        trace.push({ lat: robot.lat, lon: robot.lon });
-        if (trace.length > 800) trace = trace.slice(-800);
-      }
-      traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
 
       // --- YENİ EKLENEN KISIM: AUTO FOLLOW MANTIĞI ---
       const autoCb = $("autoCenterCheck");

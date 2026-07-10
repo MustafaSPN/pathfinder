@@ -81,7 +81,10 @@ class WebBridgeNode(Node):
         self._gps_ts: Optional[float] = None  # time.time() of last received NavSatFix
 
         self._trace: List[Dict[str, float]] = []
-        self._trace_max = 1000
+        # 0.5m aralikli noktalarla 20000 nokta = ~10km iz. Clear butonuna
+        # basilmadikca silinmez (eskiden 1000 nokta @20Hz = ~50sn'de siliniyordu).
+        self._trace_max = 20000
+        self._trace_min_dist_sq = 0.25  # 0.5m^2: bundan az hareket ettiyse nokta ekleme
 
         self._mission_state: str = "IDLE"
 
@@ -167,9 +170,18 @@ class WebBridgeNode(Node):
             self._gps_ts = None
 
         if self._lat and self._lon:
-            self._trace.append({"lat": self._lat, "lon": self._lon})
-            if len(self._trace) > self._trace_max:
-                self._trace = self._trace[-self._trace_max:]
+            # Mesafe filtresi: son noktadan >=0.5m hareket ettiyse ekle.
+            # (GPS 20Hz; filtresiz buffer saniyeler icinde dolup eski izi siliyordu)
+            add_point = True
+            if self._trace:
+                last = self._trace[-1]
+                dlat_m = (self._lat - last["lat"]) * 111320.0
+                dlon_m = (self._lon - last["lon"]) * 111320.0 * math.cos(math.radians(self._lat))
+                add_point = (dlat_m * dlat_m + dlon_m * dlon_m) >= self._trace_min_dist_sq
+            if add_point:
+                self._trace.append({"lat": self._lat, "lon": self._lon})
+                if len(self._trace) > self._trace_max:
+                    self._trace = self._trace[-self._trace_max:]
     def _on_heading(self, msg: Imu):
         q = msg.orientation
         heading_deg = quat_to_heading(q.x, q.y, q.z, q.w)
@@ -285,7 +297,7 @@ class WebBridgeNode(Node):
                 "age_s": round(gps_age, 3) if gps_age is not None else None,
             },
             "mission_state": self._mission_state,
-            "trace": self._trace[-600:],
+            "trace": self._trace,  # tam iz; silme sadece Clear butonu ile
             "path": self._current_path_ll,
         }
 

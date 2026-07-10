@@ -1,9 +1,15 @@
 # ==========================================
-# NAV2 PARAMS - OPTIMIZED FOR 0.5 m/s
-# Vehicle: TRACKED (PALETLI) - Differential / Skid-steer drive
-#          1.0m x 0.74m x 0.41m, track separation 0.625m
-# System: GPS (20Hz) + Wheel Odom + No Lidar
-# Controller: Regulated Pure Pursuit (in-place rotation enabled)
+# NAV2 PARAMS - PALETLI (diff/skid-drive)
+# Arac: 1.0m x 0.74m x 0.41m, paletler arasi W=0.625m
+# System: GPS 20Hz + Wheel Odom (C_ERPM=9850) + IMU, No Lidar
+# Controller: Regulated Pure Pursuit
+#
+# HIZ BUTCESI (kritik):
+#   Motor tavani PALET BASINA 0.8 m/s (~7900 ERPM, dolu pil).
+#   Skid-steer: v_palet = v +/- w*(W/2) = v +/- w*0.3125
+#   KURAL: v + w_max*0.3125 <= 0.8 olmali, yoksa dis palet doyar
+#          ve gerceklesen donus komutun altinda kalir (genis yay!).
+#   Secim: v=0.55, w_max=0.8  ->  0.55 + 0.25 = 0.80 (tam butce)
 # ==========================================
 
 bt_navigator:
@@ -35,7 +41,6 @@ controller_server:
   ros__parameters:
     use_sim_time: false
 
-    # Wheel odom 10Hz -> Controller 10Hz (Senkronizasyon için ideal)
     controller_frequency: 20.0
 
     odom_topic: /odometry/local
@@ -44,7 +49,7 @@ controller_server:
     min_x_velocity_threshold: 0.005
     min_y_velocity_threshold: 0.005
     min_theta_velocity_threshold: 0.005
-    
+
     # Hız arttığı için hata toleransını biraz artırdık
     failure_tolerance: 5.0
 
@@ -63,36 +68,59 @@ controller_server:
     goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      # 0.5 m/s ile daha hassas durabilir
-      xy_goal_tolerance: 0.4
+      # 0.3m siki tolerans (RTK hassasiyeti buna izin verir; EKF gurultusu izle).
+      # NOT: hedef etrafinda daire cizme/avlanma gorulurse 0.5'e geri cik.
+      xy_goal_tolerance: 0.3
       yaw_goal_tolerance: 3.14 # Yön fark etmez
 
-    # --- PURE PURSUIT AYARLARI (0.5 m/s, Paletli/Diff-drive İçin) ---
+    # --- PURE PURSUIT AYARLARI (hiz butcesi: v=0.55, w=0.8) ---
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
-      # HEDEF HIZ
-      desired_linear_vel: 0.5
-      max_angular_vel: 1.0
-      # Lookahead Tuning (Hıza göre ölçekli)
-      use_velocity_scaled_lookahead_dist: true
-      lookahead_time: 1.5
-      min_lookahead_dist: 0.6    # Paletli araç daha keskin dönebilir
-      max_lookahead_dist: 2.0
+      # HEDEF HIZ: 0.8 DEGIL! Palet tavani 0.8 oldugu icin donus marji birakiyoruz.
+      # 0.8'de surerken donus komutu dis paleti doyuruyordu -> komutun yarisi donuyordu.
+      desired_linear_vel: 0.55
+      # 0.55 + 0.8*0.3125 = 0.80 -> dis palet tam tavana denk, doyma yok
+      max_angular_vel: 0.8
 
-      # Diff-drive (paletli) yerinde dönebilir -> TRUE
+      # Lookahead: dalgalanma/slalom ile kose kesme arasindaki denge ayari.
+      # Tarihce: 0.8=slalom, 1.2=jog, 1.8=daha kotu -> 1.6 SAHADA DOGRULANMIS EN IYI.
+      # NOT: min_lookahead ile BT'deki RemovePassedGoals radius birlikte ayarlanir
+      # (su an 1.5; 1.6 lookahead ile sahada sorunsuz calisti).
+      use_velocity_scaled_lookahead_dist: true
+      lookahead_time: 2.0
+      min_lookahead_dist: 1.6
+      max_lookahead_dist: 2.5
+
+      # Paletli: yerinde donebilir (skid-steer)
       use_rotate_to_heading: true
-      rotate_to_heading_vel: 0.8
-      rotate_to_heading_min_angle: 0.785
+      # DOGRU parametre adi: rotate_to_heading_angular_vel (rotate_to_heading_vel yok sayilir!)
+      # 0.8 rad/s: pivot overshoot = w * gecikme(~0.3s) ~ 14° < min_angle 34°.
+      # 1.5'te overshoot 43° oluyordu -> ters yone yeni pivot -> sonsuz saga-sola avlanma!
+      rotate_to_heading_angular_vel: 0.8
+      # 1.3 rad (~75°): pivot SADECE cok keskin donuslerde (rota basi, U-donusu).
+      # Orta donusler artik durmadan seyir halinde viraj olarak alinir - hiz butcesi
+      # duzeldigi icin komutlanan donus gercekten uygulanabiliyor (0.6'da surekli
+      # dur-duzelt yapiyordu; eski "genis yay" sorunu butce hatasindandi, geri gelmez).
+      rotate_to_heading_min_angle: 1.3
 
       # Virajlarda hız regülasyonu
+      # LOG BULGUSU (2026-07-10): hareket halinde donus komutunun sadece %21'i
+      # gerceklesiyor (pivotta %92) -> dis palet motoru kazima yuku altinda akim
+      # limitine dayaniyor. Cozum: virajda daha erken/daha cok yavasla ki yuk dussun.
+      # 0.8'de regulasyon hic devreye girmiyordu (donuste hiz hala 0.48'di).
       use_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_radius: 0.5
-      regulated_linear_scaling_min_speed: 0.0
+      regulated_linear_scaling_min_radius: 1.5   # viraj yaricapi <1.5m'de yavaslamaya basla
+      regulated_linear_scaling_min_speed: 0.3    # Virajda min 0.3 m/s'de kalsin
 
       allow_reversing: false
       transform_tolerance: 1.0
-      max_angular_accel: 3.0
+      # DIKKAT - DEADLOCK TUZAGI: RPP bu clamp'i OLCULEN hiza gore uygular.
+      # Dusuk deger (3.0) -> ilk komut 0.15 rad/s = 462 ERPM -> VESC stall ->
+      # robot donmez -> olculen hiz 0 kalir -> komut 0.15'te sonsuza dek kilitli.
+      # 16.0: komut ilk tick'te 0.8'e atlar (0.8/0.05=16). Gercek rampalamayi
+      # velocity_smoother (3 rad/s², OPEN_LOOP=kilitlenmez) + ESP SLEW yapar.
+      max_angular_accel: 16.0
 
 planner_server:
   ros__parameters:
@@ -128,10 +156,14 @@ global_costmap:
       robot_base_frame: base_link
       update_frequency: 2.0
       publish_frequency: 1.0
+      # 0.2 idi -> 1000m harita @0.2 = 25M hucre, Pi'yi boguyordu (NavFn RAM+CPU).
+      # Bos haritada 0.5 fazlasiyla yeterli (4M hucre, eski calisan deger).
       resolution: 0.5
       track_unknown_space: false
       rolling_window: false
-      always_send_full_costmap: true
+      # Statik harita /map'ten (1.0m) gelir; full costmap'i her saniye basma ->
+      # ince çözünürlükte DDS taşmasını önler (sadece güncellemeler gider).
+      always_send_full_costmap: false
       # Paletli araç gövdesi: 1.0m (X) x 0.74m (Y), base_link merkez
       footprint: "[[0.5, 0.37], [0.5, -0.37], [-0.5, -0.37], [-0.5, 0.37]]"
       footprint_padding: 0.05
@@ -144,7 +176,7 @@ global_costmap:
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.7 # Çevrel yarıçap (~0.62m) üstünde güvenlik payı
+        inflation_radius: 0.7 # Araç çevrel yarıçapı ~0.62m üstünde güvenlik payı
         cost_scaling_factor: 3.0
 
 local_costmap:
@@ -158,7 +190,7 @@ local_costmap:
       rolling_window: true
       width: 20
       height: 20
-      resolution: 0.5
+      resolution: 0.2
       track_unknown_space: false
       always_send_full_costmap: true
       # Paletli araç gövdesi: 1.0m (X) x 0.74m (Y), base_link merkez
@@ -184,13 +216,13 @@ behavior_server:
 
     spin:
       plugin: "nav2_behaviors/Spin"
-      max_rotational_vel: 1.0
-      rotational_acc_lim: 1.0
+      max_rotational_vel: 2.5
+      rotational_acc_lim: 1.2
 
     backup:
       plugin: "nav2_behaviors/BackUp"
-      backup_dist: 0.50
-      backup_speed: 0.3  # 0.5 m/s hedefe uygun yumuşak geri gitme
+      backup_dist: 0.50  # Biraz daha fazla geri gitsin
+      backup_speed: 0.5  # Geri gitme hızı artırıldı
       time_allowance: 10.0
 
     wait:
@@ -223,14 +255,14 @@ velocity_smoother:
     odom_topic: /odometry/local
     odom_duration: 0.2
 
-    # --- HIZ LIMITLERI (0.5 m/s hedef için) ---
-    # Max hızın üzerine ~%10 pay bıraktık ki controller limitte takılmasın
-    max_velocity: [0.55, 0.0, 1.0]
-    min_velocity: [-0.3, 0.0, -1.0] # Geri (backup) ve yerinde dönüş limiti
+    # --- HIZ LIMITLERI (hiz butcesi: v=0.55, w=0.8) ---
+    # vx: 0.55 + pay = 0.65  |  vyaw: 0.8 + pay = 1.0
+    max_velocity: [0.65, 0.0, 1.0]
+    min_velocity: [0.0, 0.0, -1.0] # ileri only, ama vyaw simetrik
 
-    # İvmelenme (paletli araç için yumuşak)
-    max_accel: [0.6, 0.0, 2.0]
-    max_decel: [-0.8, 0.0, -2.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
+    # Ivmelenme: angular 3.0 = RPP max_angular_accel ile hizali (ESP rampasina gercekci)
+    max_accel: [1.0, 0.0, 3.0]
+    max_decel: [-1.5, 0.0, -3.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
 
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 2.0
