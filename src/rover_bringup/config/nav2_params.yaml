@@ -260,9 +260,11 @@ velocity_smoother:
     max_velocity: [0.65, 0.0, 1.0]
     min_velocity: [0.0, 0.0, -1.0] # ileri only, ama vyaw simetrik
 
-    # Ivmelenme: angular 3.0 = RPP max_angular_accel ile hizali (ESP rampasina gercekci)
-    max_accel: [1.0, 0.0, 3.0]
-    max_decel: [-1.5, 0.0, -3.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
+    # Angular 6.0: ESP filtresi artik seffaf (SLEW 4000/20ms, SMOOTH 0.9) ->
+    # 3.0'in gerekcesi kalmadi; yavas rampa 100-270ms gecikme ekliyordu.
+    # 0.8 rad/s'ye 0.13s'de ulasir. Slalom buyurse 4.0'a geri in.
+    max_accel: [1.0, 0.0, 6.0]
+    max_decel: [-1.5, 0.0, -6.0] # Frenleme her zaman ivmelenmeden güçlü olmalı
 
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 2.0

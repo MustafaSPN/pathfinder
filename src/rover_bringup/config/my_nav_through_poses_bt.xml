@@ -7,14 +7,18 @@
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
-        <RateController hz="1.0">
+        <!-- 0.5Hz: sik replan "cizgi kovalama" yapiyordu (her sn yol robotun altina
+             tasiniyor -> yanal hata hic duzeltilmiyor, kose sonrasi hipotenus/genis alma).
+             Seyrek replan = RPP orijinal cizgiye GERI DONER. -->
+        <RateController hz="0.5">
           <Sequence>
             <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
               <ReactiveSequence>
-                <!-- radius, lookahead ile birlikte ayarlanir. 1.5 + lookahead 1.6
-                     sahada dogrulandi (iyi calisan kombinasyon). Teorik alt sinira
-                     yakin: WP silinmezse (geriye rota) radius'u 2.0'a cikar. -->
-                <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
+                <!-- radius, replan periyoduyla birlikte: kose kesme (~1.2) +
+                     tur basi yol (0.55 m/s * 2s = 1.1) = ~2.3 -> 2.5 gerekli.
+                     DIKKAT: ardisik kose WP'leri arasi mesafe 2.5m'den BUYUK olmali,
+                     yoksa ikisi birden silinir (rota kose atlar). -->
+                <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="2.5"/>
                 <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
               </ReactiveSequence>
               <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
