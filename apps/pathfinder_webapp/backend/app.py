@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -11,12 +12,13 @@ from fastapi.staticfiles import StaticFiles
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 import time
 
 
 from robot_localization.srv import FromLL, ToLL
-from geographic_msgs.msg import GeoPoint 
-from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus
+from geographic_msgs.msg import GeoPoint
+from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses, FollowPath
@@ -94,6 +96,23 @@ class WebBridgeNode(Node):
         self._trace_min_dist_sq = 0.25  # 0.5m^2: bundan az hareket ettiyse nokta ekleme
 
         self._mission_state: str = "IDLE"
+
+        # --- Lidar 2B engel katmani ---
+        # Abonelik SADECE lidar sekmesi acikken kurulur (ws_lidar client sayaci);
+        # yoksa 10Hz x 2.4MB PointCloud2 deserializasyonu Pi'de bosuna CPU yakar.
+        self.lidar_topic = self.declare_parameter("lidar_topic", "/lidar_points").value
+        # Sensore gore yukseklik filtresi: zemin donusunu at, engel bandini tut.
+        # Lidar montaj yuksekligine gore ayarlanmali (z=0 sensor duzlemi).
+        self._lidar_z_min = float(self.declare_parameter("lidar_z_min", -0.3).value)
+        self._lidar_z_max = float(self.declare_parameter("lidar_z_max", 1.2).value)
+        self._lidar_bins = 360           # 1 derece cozunurluk
+        self._lidar_min_range = 0.5      # arac gövdesi/yakin donusler
+        self._lidar_max_range = 30.0
+        self._lidar_sub = None
+        self._lidar_clients = 0
+        self._lidar_last_proc = 0.0
+        self._lidar_scan: Optional[List[float]] = None
+        self._lidar_ts: Optional[float] = None
 
         self.create_subscription(NavSatFix, self.gps_topic, self._on_gps, 10)
         self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
@@ -193,6 +212,58 @@ class WebBridgeNode(Node):
                 self._trace.append({"lat": self._lat, "lon": self._lon})
                 if len(self._trace) > self._trace_max:
                     self._trace = self._trace[-self._trace_max:]
+    def lidar_client_add(self):
+        self._lidar_clients += 1
+        if self._lidar_sub is None:
+            qos = QoSProfile(depth=1,
+                             reliability=ReliabilityPolicy.BEST_EFFORT,
+                             history=HistoryPolicy.KEEP_LAST)
+            self._lidar_sub = self.create_subscription(
+                PointCloud2, self.lidar_topic, self._on_lidar, qos)
+            self.get_logger().info("Lidar aboneligi acildi (web client bagli).")
+
+    def lidar_client_remove(self):
+        self._lidar_clients = max(0, self._lidar_clients - 1)
+        if self._lidar_clients == 0 and self._lidar_sub is not None:
+            self.destroy_subscription(self._lidar_sub)
+            self._lidar_sub = None
+            self._lidar_scan = None
+            self._lidar_ts = None
+            self.get_logger().info("Lidar aboneligi kapatildi (client kalmadi).")
+
+    def _on_lidar(self, msg: PointCloud2):
+        now = time.monotonic()
+        if now - self._lidar_last_proc < 0.2:  # en fazla 5 Hz isle
+            return
+        self._lidar_last_proc = now
+        try:
+            offs = {f.name: f.offset for f in msg.fields}
+            dtype = np.dtype({'names': ['x', 'y', 'z'],
+                              'formats': ['<f4', '<f4', '<f4'],
+                              'offsets': [offs['x'], offs['y'], offs['z']],
+                              'itemsize': msg.point_step})
+            pts = np.frombuffer(msg.data, dtype=dtype)
+            x, y, z = pts['x'], pts['y'], pts['z']
+
+            m = (np.isfinite(x) & np.isfinite(y)
+                 & (z >= self._lidar_z_min) & (z <= self._lidar_z_max))
+            x, y = x[m], y[m]
+            r = np.hypot(x, y)
+            m2 = (r >= self._lidar_min_range) & (r <= self._lidar_max_range)
+            x, y, r = x[m2], y[m2], r[m2]
+
+            # Polar histogram: her 1 derecelik dilimde en yakin donus.
+            # Bin i acisi: -pi + (i+0.5)*2pi/N (ROS: x ileri, y sol, CCW)
+            nb = self._lidar_bins
+            idx = ((np.arctan2(y, x) + np.pi) / (2.0 * np.pi) * nb).astype(np.int32) % nb
+            scan = np.full(nb, np.inf, dtype=np.float32)
+            np.minimum.at(scan, idx, r)
+            scan[~np.isfinite(scan)] = 0.0  # 0 = o yonde engel yok
+            self._lidar_scan = [round(float(v), 2) for v in scan]
+            self._lidar_ts = time.time()
+        except Exception as e:
+            self.get_logger().warn(f"Lidar isleme hatasi: {e}")
+
     def _on_heading(self, msg: Imu):
         q = msg.orientation
         heading_deg = quat_to_heading(q.x, q.y, q.z, q.w)
@@ -645,6 +716,42 @@ async def ws_endpoint(ws: WebSocket):
             await ws.send_json(ros_node.telemetry())
     except Exception:
         pass
+
+
+@app.websocket("/ws_lidar")
+async def ws_lidar_endpoint(ws: WebSocket):
+    await ws.accept()
+    ros_node.lidar_client_add()
+
+    async def rx_config():
+        # Istemciden canli filtre ayari: {"z_min": ..., "z_max": ...}
+        # (zemin donusu filtresi; sensor yerde/montajda farkli deger ister)
+        while True:
+            data = await ws.receive_json()
+            if "z_min" in data:
+                ros_node._lidar_z_min = float(data["z_min"])
+            if "z_max" in data:
+                ros_node._lidar_z_max = float(data["z_max"])
+
+    rx_task = asyncio.get_event_loop().create_task(rx_config())
+    try:
+        while True:
+            await asyncio.sleep(0.2)  # 5 Hz
+            age = (time.time() - ros_node._lidar_ts) if ros_node._lidar_ts else None
+            await ws.send_json({
+                "ranges": ros_node._lidar_scan,
+                "bins": ros_node._lidar_bins,
+                "min_range": ros_node._lidar_min_range,
+                "max_range": ros_node._lidar_max_range,
+                "z_min": ros_node._lidar_z_min,
+                "z_max": ros_node._lidar_z_max,
+                "age_s": round(age, 2) if age is not None else None,
+            })
+    except Exception:
+        pass
+    finally:
+        rx_task.cancel()
+        ros_node.lidar_client_remove()
 
 
 @app.post("/api/stop")

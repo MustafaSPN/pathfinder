@@ -110,4 +110,26 @@
     <origin xyz="0 -0.3125 -0.155" rpy="0 0 0"/>
   </joint>
 
+  <!-- hesai_lidar: Hesai driver pointcloud'u bu frame'de yayinlar (/lidar_points).
+       Bu link olmadan RViz pointcloud'u map/odom'a donusturemez -> gorunmez.
+       Konum: gps_link'in aynasi -> arac EN ON, orta, ust nokta.
+         On kenar X=+0.5 (uzunluk 1.0), lateral orta Y=0, ust Z=+0.205 (yukseklik 0.41).
+       Yonelim (yaw=+90deg / pi/2): saha tespiti -> aracin onu lidar'in -y ekseninde
+         cikiyor (bkz. webapp ROT_OFFSET=pi/2). Rz(90) lidar -y'yi base_link +x'e
+         (arac onu) esler. Montaj yonu degisirse yaw'i buna gore guncelle. -->
+  <link name="hesai_lidar">
+    <visual>
+      <geometry>
+        <box size="0.08 0.08 0.06"/>
+      </geometry>
+      <material name="red"/>
+    </visual>
+  </link>
+
+  <joint name="hesai_lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="hesai_lidar"/>
+    <origin xyz="0.5 0 0.205" rpy="0 0 1.5708"/>
+  </joint>
+
 </robot>

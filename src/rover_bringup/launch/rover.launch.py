@@ -59,6 +59,18 @@ def generate_launch_description():
                 'data_query_frequency': 35
             }]
         ),
+        # Hesai XT16 Lidar (eth0, UDP 2368; config: install/hesai_ros_driver/share config.yaml)
+        # output='log': surucu her frame'de stdout'a "raw frame:... points:64000" printf'i
+        # basiyor (ROS logger degil, susturulamaz). 'log' ile bu terminale degil
+        # ~/.ros/log dosyasina gider; terminal temiz kalir.
+        Node(
+            namespace='hesai_ros_driver',
+            package='hesai_ros_driver',
+            executable='hesai_ros_driver_node',
+            name='hesai_ros_driver_node',
+            output='log'
+        ),
+
         # 5. SWEGEO RTK GPS Driver
        Node(
             package='swegeo_driver',

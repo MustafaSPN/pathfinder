@@ -4,12 +4,12 @@
 # System: GPS 20Hz + Wheel Odom (C_ERPM=9850) + IMU, No Lidar
 # Controller: Regulated Pure Pursuit
 #
-# HIZ BUTCESI (kritik):
-#   Motor tavani PALET BASINA 0.8 m/s (~7900 ERPM, dolu pil).
-#   Skid-steer: v_palet = v +/- w*(W/2) = v +/- w*0.3125
-#   KURAL: v + w_max*0.3125 <= 0.8 olmali, yoksa dis palet doyar
-#          ve gerceklesen donus komutun altinda kalir (genis yay!).
-#   Secim: v=0.55, w_max=0.8  ->  0.55 + 0.25 = 0.80 (tam butce)
+# HIZ BUTCESI:
+#   Skid-steer kurali: v_palet = v +/- w*0.3125 <= V_MAX_TRACK (1.0 m/s).
+#   Bu butce artik ESP FIRMWARE'de yaw-oncelikli olarak uygulaniyor:
+#   donus daima tam verilir, ileri hiz kalan butceye gore ESP'de kisilir.
+#   Nav2 bu sayede duzlukte tavana yakin (0.95) isteyebilir; virajda hem
+#   RPP regulated scaling (feed-forward) hem ESP butcesi (garanti) yavaslatir.
 # ==========================================
 
 bt_navigator:
@@ -77,20 +77,22 @@ controller_server:
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
-      # HEDEF HIZ: 0.8 DEGIL! Palet tavani 0.8 oldugu icin donus marji birakiyoruz.
-      # 0.8'de surerken donus komutu dis paleti doyuruyordu -> komutun yarisi donuyordu.
-      desired_linear_vel: 0.55
-      # 0.55 + 0.8*0.3125 = 0.80 -> dis palet tam tavana denk, doyma yok
+      # HEDEF HIZ: ESP'de yaw-oncelikli hiz butcesi var (V_MAX_TRACK=1.0):
+      # donus komutu her zaman tam uygulanir, ileri hiz kalan butceye gore
+      # ESP'de otomatik kisilir. Bu yuzden nav2 tavana yakin isteyebilir.
+      # 0.95: kucuk duzeltmelerde (w<0.16) hiz hic dusmesin diye ufak marj.
+      desired_linear_vel: 0.95
       max_angular_vel: 0.8
 
-      # Lookahead: dalgalanma/slalom ile kose kesme arasindaki denge ayari.
-      # Tarihce: 0.8=slalom, 1.2=jog, 1.8=daha kotu -> 1.6 SAHADA DOGRULANMIS EN IYI.
-      # NOT: min_lookahead ile BT'deki RemovePassedGoals radius birlikte ayarlanir
-      # (su an 1.5; 1.6 lookahead ile sahada sorunsuz calisti).
+      # Lookahead (1.0 m/s icin yeniden olceklendi):
+      # Hiz-olcekli: duzlukte (0.95 m/s) L = 0.95*3.0 ~ 2.85m -> gecikme/L orani
+      # 0.2'ye iner, slalom soner. Virajda regulated scaling hizi dusurdugu icin
+      # L otomatik kisalir (0.3-0.5 m/s -> 0.9-1.5m) -> donusler dar kalir.
+      # (0.55 m/s doneminde sabit 1.6 idealdi; hiz artinca zaman-bazli olcek sart oldu)
       use_velocity_scaled_lookahead_dist: true
-      lookahead_time: 2.0
-      min_lookahead_dist: 1.6
-      max_lookahead_dist: 2.5
+      lookahead_time: 4.0
+      min_lookahead_dist: 1.2
+      max_lookahead_dist: 4.0
 
       # Paletli: yerinde donebilir (skid-steer)
       use_rotate_to_heading: true
@@ -105,10 +107,10 @@ controller_server:
       rotate_to_heading_min_angle: 1.3
 
       # Virajlarda hız regülasyonu
-      # LOG BULGUSU (2026-07-10): hareket halinde donus komutunun sadece %21'i
-      # gerceklesiyor (pivotta %92) -> dis palet motoru kazima yuku altinda akim
-      # limitine dayaniyor. Cozum: virajda daha erken/daha cok yavasla ki yuk dussun.
-      # 0.8'de regulasyon hic devreye girmiyordu (donuste hiz hala 0.48'di).
+      # LOG BULGUSU (2. tur, 1.0 m/s donemi): uzun lookahead (2.85m) kosenin
+      # uzerinden kestirme bakip egriligi az gosteriyordu -> virajda yavaslamiyordu
+      # (0.7-0.9 m/s ile viraj!) -> ~0.9m acikta cikis -> 30-40m suren salinim.
+      # Cozum: egriligi lookahead'den BAGIMSIZ sabit kisa mesafeden olc.
       use_regulated_linear_velocity_scaling: true
       regulated_linear_scaling_min_radius: 1.5   # viraj yaricapi <1.5m'de yavaslamaya basla
       regulated_linear_scaling_min_speed: 0.3    # Virajda min 0.3 m/s'de kalsin
@@ -255,9 +257,9 @@ velocity_smoother:
     odom_topic: /odometry/local
     odom_duration: 0.2
 
-    # --- HIZ LIMITLERI (hiz butcesi: v=0.55, w=0.8) ---
-    # vx: 0.55 + pay = 0.65  |  vyaw: 0.8 + pay = 1.0
-    max_velocity: [0.65, 0.0, 1.0]
+    # --- HIZ LIMITLERI (butce artik ESP'de: yaw-oncelikli, V_MAX_TRACK=1.0) ---
+    # vx: 0.95 + pay = 1.05  |  vyaw: 0.8 + pay = 1.0
+    max_velocity: [1.05, 0.0, 1.0]
     min_velocity: [0.0, 0.0, -1.0] # ileri only, ama vyaw simetrik
 
     # Angular 6.0: ESP filtresi artik seffaf (SLEW 4000/20ms, SMOOTH 0.9) ->
