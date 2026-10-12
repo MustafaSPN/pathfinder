@@ -839,6 +839,123 @@
       box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.12);
     }
 
+    /* ─── View Tabs (Map / Lidar) ─── */
+    .view-tabs {
+      position: absolute;
+      right: 14px;
+      top: 14px;
+      z-index: 1001;
+      display: flex;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(15, 22, 32, 0.85);
+      backdrop-filter: blur(10px);
+      overflow: hidden;
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .view-tab {
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 16px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .3px;
+    }
+
+    .view-tab:hover {
+      background: rgba(23, 36, 52, 0.6);
+    }
+
+    .view-tab.active {
+      background: linear-gradient(135deg, rgba(96, 165, 250, 0.3), rgba(124, 58, 237, 0.2));
+      color: var(--text);
+    }
+
+    /* ─── Lidar view ─── */
+    #lidarView {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      display: none;
+      background: radial-gradient(900px 700px at 50% 45%, rgba(96, 165, 250, 0.06), transparent 60%), #0a0e13;
+    }
+
+    #lidarCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .lidar-overlay {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      display: flex;
+      gap: 10px;
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    .lidar-zoom {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .lidar-zoom button {
+      width: 40px;
+      height: 40px;
+      font-size: 18px;
+      font-weight: 800;
+      padding: 0;
+    }
+
+    .lidar-cfg {
+      position: absolute;
+      left: 66px;
+      bottom: 14px;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(15, 22, 32, 0.85);
+      backdrop-filter: blur(10px);
+    }
+
+    .lidar-cfg label {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: .2px;
+    }
+
+    .lidar-cfg input {
+      width: 90px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(13, 19, 27, 0.7);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      outline: none;
+    }
+
+    .lidar-cfg input:focus {
+      border-color: rgba(96, 165, 250, 0.45);
+    }
+
     /* Leaflet tweaks for dark UI (tiles remain default OSM) */
     .leaflet-control-attribution,
     .leaflet-control-zoom a {
@@ -1039,6 +1156,11 @@ Example:
 
     <!-- Map -->
     <main class="map-wrap">
+      <div class="view-tabs">
+        <button class="view-tab active" id="tabMapBtn">🗺 Map</button>
+        <button class="view-tab" id="tabLidarBtn">📡 Lidar</button>
+      </div>
+
       <div id="map"></div>
       <div class="map-overlay">
         <div class="overlay-pill">
@@ -1049,6 +1171,30 @@ Example:
           <span>Heading</span>
           <b id="yaw">-</b>
           <span class="mono">deg</span>
+        </div>
+      </div>
+
+      <!-- Lidar 2B engel katmani -->
+      <div id="lidarView">
+        <canvas id="lidarCanvas"></canvas>
+        <div class="lidar-overlay">
+          <div class="overlay-pill">
+            <span class="dot" id="lidarDot"></span>
+            <span><b>Lidar</b> <span id="lidarStatus">connecting…</span></span>
+          </div>
+          <div class="overlay-pill">
+            <span>Range</span>
+            <b id="lidarRangeLabel">20</b>
+            <span class="mono">m</span>
+          </div>
+        </div>
+        <div class="lidar-zoom">
+          <button class="btn-ghost" id="lidarZoomIn" title="Yakinlas">+</button>
+          <button class="btn-ghost" id="lidarZoomOut" title="Uzaklas">−</button>
+        </div>
+        <div class="lidar-cfg" title="Sensor duzlemine gore bu degerin altindaki noktalar (zemin) atilir. Yerde test: 0.0 / Araca montaj: -(montaj yuksekligi - 0.2)">
+          <label>Zemin filtresi z-min (m)</label>
+          <input type="number" id="lidarZmin" step="0.05" value="-0.3">
         </div>
       </div>
     </main>
@@ -1442,12 +1588,12 @@ Example:
         }
       } catch (e) { }
 
-      // Trace handling
+      // Trace handling: backend tam izi tutar (mesafe filtreli).
+      // Kirpma YOK - iz sadece Clear butonu ile silinir.
       if (Array.isArray(msg.trace)) {
-        trace = msg.trace.slice(-800);
+        trace = msg.trace;
       } else if (Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
         trace.push({ lat: robot.lat, lon: robot.lon });
-        if (trace.length > 800) trace = trace.slice(-800);
       }
       traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
 
@@ -1455,14 +1601,6 @@ Example:
       if (Array.isArray(msg.path)) {
         navPathLine.setLatLngs(msg.path.map(p => [p.lat, p.lon]));
       }
-      // Trace handling (mevcut kodunuz)
-      if (Array.isArray(msg.trace)) {
-        trace = msg.trace.slice(-800);
-      } else if (Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
-        trace.push({ lat: robot.lat, lon: robot.lon });
-        if (trace.length > 800) trace = trace.slice(-800);
-      }
-      traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
 
       // --- YENİ EKLENEN KISIM: AUTO FOLLOW MANTIĞI ---
       const autoCb = $("autoCenterCheck");
@@ -1709,6 +1847,199 @@ Example:
       knob.addEventListener('touchstart', startDrag, { passive: false });
       window.addEventListener('touchmove', moveDrag, { passive: false });
       window.addEventListener('touchend', stopDrag);
+    })();
+
+    // ---------------------------
+    // Lidar tab: 2B engel katmani (kusbakisi radar)
+    // ---------------------------
+    (function initLidarView() {
+      const view = $("lidarView");
+      const canvas = $("lidarCanvas");
+      const ctx = canvas.getContext("2d");
+
+      let lidarWs = null;
+      let lidarReconnect = null;
+      let active = false;              // Lidar sekmesi acik mi
+      let viewRange = 20;              // ekranda gosterilen yaricap (m)
+      let scan = null;                 // son gelen ranges dizisi
+      let scanMeta = { bins: 360, age_s: null };
+      let zminSynced = false;          // z_min kutusu backend'le senkronlandi mi
+      // Hesai XT16 bulutunda "on" -y ekseninde cikiyor; ekranda one=yukari
+      // getirmek icin +90 derece. Araca montaj yonu degisirse bunu ayarla.
+      const ROT_OFFSET = Math.PI / 2;
+
+      function setLidarStatus(state, text) {
+        const dot = $("lidarDot");
+        dot.classList.remove("ok", "bad");
+        if (state === "ok") dot.classList.add("ok");
+        if (state === "bad") dot.classList.add("bad");
+        $("lidarStatus").textContent = text;
+      }
+
+      function resizeCanvas() {
+        const r = view.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(r.width * dpr);
+        canvas.height = Math.round(r.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      function draw() {
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!w || !h) return;
+        ctx.clearRect(0, 0, w, h);
+
+        const cx = w / 2, cy = h / 2;
+        const scale = (Math.min(w, h) / 2 - 30) / viewRange;  // px / m
+
+        // Menzil halkalari (5m adim)
+        ctx.strokeStyle = "rgba(96,165,250,0.14)";
+        ctx.fillStyle = "rgba(154,167,178,0.55)";
+        ctx.font = "11px ui-monospace, Menlo, monospace";
+        ctx.lineWidth = 1;
+        for (let rm = 5; rm <= viewRange; rm += 5) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, rm * scale, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillText(`${rm}m`, cx + 4, cy - rm * scale - 4);
+        }
+
+        // Eksen cizgileri
+        ctx.strokeStyle = "rgba(96,165,250,0.10)";
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - viewRange * scale); ctx.lineTo(cx, cy + viewRange * scale);
+        ctx.moveTo(cx - viewRange * scale, cy); ctx.lineTo(cx + viewRange * scale, cy);
+        ctx.stroke();
+
+        // Engel noktalari: bin acisi = -pi + (i+0.5)*2pi/N (ROS: x ileri, y sol)
+        // Ekran: ileri = yukari, sol = ekran solu
+        if (scan && scan.length) {
+          const nb = scan.length;
+          for (let i = 0; i < nb; i++) {
+            const r = scan[i];
+            if (!r || r > viewRange) continue;
+            const th = -Math.PI + (i + 0.5) * 2 * Math.PI / nb + ROT_OFFSET;
+            const xr = r * Math.cos(th);   // ileri
+            const yr = r * Math.sin(th);   // sol
+            const px = cx - yr * scale;
+            const py = cy - xr * scale;
+
+            // Yakinlik rengi: <2m kirmizi, <5m turuncu, uzak cyan
+            let col = "rgba(34,211,238,0.9)";
+            if (r < 2) col = "rgba(239,68,68,0.95)";
+            else if (r < 5) col = "rgba(245,158,11,0.95)";
+
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Arac (merkez ucgen, FWD = yukari)
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = "#ef4444";
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -12); ctx.lineTo(9, 10); ctx.lineTo(-9, 10);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+
+        // Veri yoksa uyari
+        if (!scan) {
+          ctx.fillStyle = "rgba(230,237,243,0.5)";
+          ctx.font = "700 15px ui-sans-serif, system-ui";
+          ctx.textAlign = "center";
+          ctx.fillText("Lidar verisi bekleniyor…", cx, cy - viewRange * scale * 0.5);
+          ctx.textAlign = "left";
+        }
+      }
+
+      function connectLidarWS() {
+        if (lidarReconnect) { clearTimeout(lidarReconnect); lidarReconnect = null; }
+        setLidarStatus("warn", "connecting…");
+        lidarWs = new WebSocket(`ws://${location.host}/ws_lidar`);
+
+        lidarWs.onopen = () => setLidarStatus("ok", "streaming");
+        lidarWs.onclose = () => {
+          lidarWs = null;
+          if (active) {
+            setLidarStatus("bad", "disconnected");
+            lidarReconnect = setTimeout(connectLidarWS, 1000);
+          }
+        };
+        lidarWs.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            scan = msg.ranges;
+            scanMeta = msg;
+            // Ilk mesajda z_min kutusunu backend'in guncel degeriyle senkronla
+            if (!zminSynced && msg.z_min != null) {
+              $("lidarZmin").value = msg.z_min;
+              zminSynced = true;
+            }
+            if (msg.age_s == null) setLidarStatus("warn", "topic bekleniyor…");
+            else if (msg.age_s > 2) setLidarStatus("bad", `stale (${msg.age_s}s)`);
+            else setLidarStatus("ok", "streaming");
+            draw();
+          } catch { }
+        };
+      }
+
+      function disconnectLidarWS() {
+        if (lidarReconnect) { clearTimeout(lidarReconnect); lidarReconnect = null; }
+        if (lidarWs) { try { lidarWs.close(); } catch { } lidarWs = null; }
+        scan = null;
+      }
+
+      function setRange(r) {
+        viewRange = Math.max(5, Math.min(40, r));
+        $("lidarRangeLabel").textContent = `${viewRange}`;
+        draw();
+      }
+
+      $("lidarZoomIn").onclick = () => setRange(viewRange - 5);
+      $("lidarZoomOut").onclick = () => setRange(viewRange + 5);
+
+      $("lidarZmin").addEventListener("change", () => {
+        const v = parseFloat($("lidarZmin").value);
+        if (!Number.isFinite(v)) return;
+        if (lidarWs && lidarWs.readyState === WebSocket.OPEN) {
+          lidarWs.send(JSON.stringify({ z_min: v }));
+          log("I", `Lidar zemin filtresi z_min → ${v} m`);
+        }
+      });
+      view.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        setRange(viewRange + (e.deltaY > 0 ? 5 : -5));
+      }, { passive: false });
+
+      new ResizeObserver(resizeCanvas).observe(view);
+
+      // Sekme gecisi
+      window.setViewTab = function (tab) {
+        const isLidar = tab === "lidar";
+        active = isLidar;
+        view.style.display = isLidar ? "block" : "none";
+        $("tabMapBtn").classList.toggle("active", !isLidar);
+        $("tabLidarBtn").classList.toggle("active", isLidar);
+        if (isLidar) {
+          resizeCanvas();
+          connectLidarWS();
+          log("I", "Lidar view opened (2D obstacle layer).");
+        } else {
+          disconnectLidarWS();
+          map.invalidateSize();
+          log("I", "Map view opened.");
+        }
+      };
+
+      $("tabMapBtn").onclick = () => window.setViewTab("map");
+      $("tabLidarBtn").onclick = () => window.setViewTab("lidar");
     })();
 
     // ---------------------------
