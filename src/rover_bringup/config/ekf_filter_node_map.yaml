@@ -56,21 +56,22 @@ ekf_filter_node_map:
     imu0_remove_gravitational_acceleration: false
     # ======================================================
     # 3) GPS POZİSYONU (Navsat Transform Çıktısı - 5 Hz)
-    #    HATA DÜZELTİLDİ: "gps0" yerine "odom1" yapıldı.
+    #    robot_localization "gpsN" diye bir girdi tanimaz (sessizce yok sayar);
+    #    navsat ciktisi nav_msgs/Odometry oldugu icin "odom1" olmali.
     # ======================================================
-    gps0: /odometry/gps
-    gps0_queue_size: 2
-    gps0_nodelay: false # 5Hz yavaş olduğu için delay olabilir
+    odom1: /odometry/gps
+    odom1_queue_size: 2
+    odom1_nodelay: false # 5Hz yavaş olduğu için delay olabilir
 
     # Sadece X ve Y (Konum)
-    gps0_config: [true,  true,  false,
+    odom1_config: [true,  true,  false,
                    false, false, false,
                    false, false, false,
                    false, false, false,
                    false, false, false]
 
-    gps0_differential: false
-    gps0_relative: false
+    odom1_differential: false
+    odom1_relative: false
 
     # ======================================================
     # 4) GPS HEADING (Dual Antenna - Mutlak Yön - 5 Hz)

@@ -1,4 +1,4 @@
-navsat_transform:
+navsat_transform_node:   # launch dosyasindaki node adiyla ayni olmali, yoksa dosya yok sayilir
   ros__parameters:
     frequency: 10.0
     delay: 0.0
