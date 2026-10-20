@@ -121,7 +121,11 @@ def generate_launch_description():
         remappings=[
             ('imu', '/gps/imu'),
             ('gps/fix', '/fix'),
-            ('odometry/filtered', '/odometry/local')
+            # Kuresel (map) EKF'nin ciktisi olmali: /odometry/gps bu odometrinin cercevesinde
+            # yayinlanir. /odometry/local (odom) verilirse GPS noktasi odom cercevesinde cikar,
+            # kuresel EKF onu kendi tahmin ettigi map->odom ile donusturur -> kendini besleyen
+            # dongu -> EKF iraksar (2026-10-20: map->base_link ~93.000 km, Nav2 "out of bounds").
+            ('odometry/filtered', '/odometry/global')
         ],
         arguments=['--ros-args', '--log-level', 'warn']
         ),  
