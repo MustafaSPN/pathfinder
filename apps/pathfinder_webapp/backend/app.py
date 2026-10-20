@@ -120,6 +120,18 @@ class WebBridgeNode(Node):
         self.create_subscription(NavPath, '/plan', self._on_plan, 10)
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
+
+        # Joystick yumusatma (rampa): web'den gelen hedef hiza ivme sinirlariyla yaklasilir.
+        # Acil dur (/cmd_vel_stop) bu yoldan gecmez, aninda etkilidir.
+        self.joy_accel = self.declare_parameter("joy_accel", 0.8).value        # m/s^2 hizlanirken
+        self.joy_decel = self.declare_parameter("joy_decel", 1.5).value        # m/s^2 yavaslarken
+        self.joy_ang_accel = self.declare_parameter("joy_ang_accel", 3.0).value  # rad/s^2
+        self.joy_max_linear = self.declare_parameter("joy_max_linear", 2.0).value  # m/s ust sinir
+        self._joy_target = (0.0, 0.0)
+        self._joy_current = (0.0, 0.0)
+        self._joy_last_input = 0.0
+        self._joy_active = False
+        self.create_timer(0.05, self._joy_ramp_cb)  # 20 Hz
         self._nav_client = ActionClient(self, NavigateThroughPoses, 'navigate_through_poses')
         self._follow_client = ActionClient(self, FollowPath, 'follow_path')
         # Duz cizgi modunda planner olmadigi icin /plan'i biz yayinliyoruz
@@ -673,11 +685,35 @@ class WebBridgeNode(Node):
         self._current_goal_handle = None
 
     def publish_cmd_vel_joy(self, linear_x: float, angular_z_deg: float):
-        """Publish a Twist on /cmd_vel_joy. angular_z_deg is in deg/s, converted to rad/s."""
+        """Joystick hedefini ayarla (deg/s -> rad/s). Yayini _joy_ramp_cb rampali yapar."""
+        lin = max(-self.joy_max_linear, min(self.joy_max_linear, float(linear_x)))
+        self._joy_target = (lin, float(angular_z_deg) * math.pi / 180.0)
+        self._joy_last_input = time.monotonic()
+        self._joy_active = True
+
+    @staticmethod
+    def _step(cur: float, target: float, up: float, down: float, dt: float) -> float:
+        """cur'u target'a dogru tasir; buyuklugu artarken 'up', azalirken/yon degistirirken 'down' ivmesi."""
+        rate = up if (abs(target) > abs(cur) and cur * target >= 0) else down
+        d = target - cur
+        lim = rate * dt
+        return target if abs(d) <= lim else cur + lim * (1 if d > 0 else -1)
+
+    def _joy_ramp_cb(self):
+        if not self._joy_active:
+            return
+        if time.monotonic() - self._joy_last_input > 0.5:   # baglanti/arayuz koparsa yumusak dur
+            self._joy_target = (0.0, 0.0)
+        dt = 0.05
+        lin = self._step(self._joy_current[0], self._joy_target[0], self.joy_accel, self.joy_decel, dt)
+        ang = self._step(self._joy_current[1], self._joy_target[1], self.joy_ang_accel, self.joy_ang_accel * 1.5, dt)
+        self._joy_current = (lin, ang)
         msg = Twist()
-        msg.linear.x = float(linear_x)
-        msg.angular.z = float(angular_z_deg) * math.pi / 180.0
+        msg.linear.x = lin
+        msg.angular.z = ang
         self.cmd_vel_joy_pub.publish(msg)
+        if lin == 0.0 and ang == 0.0 and self._joy_target == (0.0, 0.0):
+            self._joy_active = False   # yayini kes: twist_mux 0.5 s sonra kontrolu Nav2'ye birakir
 
 ros_node: Optional[WebBridgeNode] = None
 ros_spin_task: Optional[asyncio.Task] = None
