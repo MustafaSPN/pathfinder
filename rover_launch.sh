@@ -10,6 +10,45 @@ DELAY=5
 ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_ID=0 && export ROS_LOCALHOST_ONLY=0"
 # ---------------
 
+# Konteynerdeki rover surecleri (tmux kapansa bile bunlar yasamaya devam eder)
+SURECLER="ros2 launch|ros2 run|micro_ros_agent|uvicorn"
+
+calisanlar() {
+    docker exec $CONTAINER pgrep -af "$SURECLER" 2>/dev/null | grep -v pgrep
+}
+
+durdur() {
+    echo "Rover sistemi durduruluyor..."
+    docker exec $CONTAINER pkill -INT -f "$SURECLER" 2>/dev/null   # Ctrl+C gibi: dugumler duzgun kapanir
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ -z "$(calisanlar)" ] && break
+        sleep 1
+    done
+    if [ -n "$(calisanlar)" ]; then                                 # kapanmayanlar (or. micro-ROS agent)
+        docker exec $CONTAINER pkill -TERM -f "$SURECLER" 2>/dev/null
+        sleep 2
+    fi
+    tmux kill-session -t $SESSION 2>/dev/null
+    if [ -n "$(calisanlar)" ]; then
+        echo "UYARI: hala calisan surecler var:"; calisanlar; return 1
+    fi
+    echo "Durduruldu."
+}
+
+case "$1" in
+    stop)   durdur; exit $? ;;
+    status) if [ -n "$(calisanlar)" ]; then echo "CALISIYOR:"; calisanlar; else echo "KAPALI"; fi; exit 0 ;;
+    "")     ;;
+    *)      echo "Kullanim: $0 [stop|status]"; exit 1 ;;
+esac
+
+# Cift baslatma korumasi: ikinci bir kopya ayni seri portlari (ESP32, GPS) kapmaya calisir
+if [ -n "$(calisanlar)" ]; then
+    echo "Sistem zaten calisiyor. Once durdurun:  $0 stop"
+    calisanlar
+    exit 1
+fi
+
 # Eski session varsa temizle
 tmux kill-session -t $SESSION 2>/dev/null
 
