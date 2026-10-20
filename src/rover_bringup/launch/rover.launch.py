@@ -68,7 +68,7 @@ def generate_launch_description():
             parameters=[{
                 'port': '/dev/ttyUSB0',
                 'baudrate': 115200,
-                'message_type': 'binary', # binary or ascii
+                'message_type': 'ascii', # binary or ascii
                 'ntrip_enable': True, # True or False
                 'ntrip_host': '212.156.70.42', 
                 'ntrip_port': 2101,
