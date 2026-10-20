@@ -3,6 +3,21 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch_ros.actions import Node
 from launch.actions import TimerAction  # <--- 1. BU IMPORT'U EKLE
+import yaml
+
+# NTRIP hesap bilgileri git'e girmez: ~/ros2_ws/ntrip_secrets.yaml (ornek: ntrip_secrets.example.yaml)
+NTRIP_SECRETS = os.path.expanduser(os.environ.get('NTRIP_SECRETS', '~/ros2_ws/ntrip_secrets.yaml'))
+
+
+def ntrip_hesabi():
+    """(kullanici, sifre) ya da dosya yoksa None -> NTRIP kapali calisir (RTK yok, GPS calisir)."""
+    try:
+        with open(NTRIP_SECRETS) as f:
+            d = yaml.safe_load(f)
+        return d['ntrip_user'], d['ntrip_pass']
+    except (OSError, KeyError, TypeError):
+        print(f"[rover.launch] UYARI: {NTRIP_SECRETS} yok/eksik -> NTRIP kapali (RTK duzeltmesi olmayacak)")
+        return None
 
 def generate_launch_description():
     pkg_name = 'rover_bringup'
@@ -16,6 +31,8 @@ def generate_launch_description():
 
     with open(urdf_file, 'r') as infp:
         robot_desc = infp.read()
+
+    ntrip = ntrip_hesabi()
 
 
     return LaunchDescription([
@@ -69,16 +86,12 @@ def generate_launch_description():
                 'port': '/dev/ttyUSB0',
                 'baudrate': 115200,
                 'message_type': 'binary', # binary or ascii
-                'ntrip_enable': True, # True or False
-                'ntrip_host': '212.156.70.42', 
+                'ntrip_enable': ntrip is not None,
+                'ntrip_host': '212.156.70.42',
                 'ntrip_port': 2101,
                 'ntrip_mountpoint': 'VRSRTCM34',
-                # hesap1
-                'ntrip_user': 'K0746003601',
-                'ntrip_pass': 'gLJ1PL',
-                # hesap2
-                # 'ntrip_user': 'K0746003602',
-                # 'ntrip_pass': 'GXihcS'
+                'ntrip_user': ntrip[0] if ntrip else '',
+                'ntrip_pass': ntrip[1] if ntrip else '',
             }]
         ),
 

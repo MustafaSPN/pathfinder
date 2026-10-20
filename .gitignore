@@ -5,3 +5,6 @@ log/
 .DS_Store
 *.pyc
 get-docker.sh
+
+# NTRIP hesap bilgileri (bkz. ntrip_secrets.example.yaml)
+ntrip_secrets.yaml
