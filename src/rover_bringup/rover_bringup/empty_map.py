@@ -25,12 +25,14 @@ class EmptyMapPublisher(Node):
         self.grid_width = int(self.map_size_m / self.map_resolution)  # 1000 piksel
         self.grid_height = int(self.map_size_m / self.map_resolution) # 1000 piksel
 
-        timer_period = 2.0  # Her 2 saniyede bir yayınla (Map statik olduğu için sık basmaya gerek yok)
-        self.timer = self.create_timer(timer_period, self.timer_callback)
-        
-        self.get_logger().info(f'Bos harita hazirlandi: {self.map_size_m}x{self.map_size_m}m')
+        # Harita degismiyor: bir kez olustur, bir kez yayinla. TRANSIENT_LOCAL sayesinde
+        # sonradan baglanan abone (Nav2, RViz) son mesaji yine alir. Eskiden 2000x2000 hucre
+        # (~4 MB) her 2 saniyede yeniden olusturulup yayinlaniyordu.
+        self.publisher_.publish(self.harita_olustur())
 
-    def timer_callback(self):
+        self.get_logger().info(f'Bos harita yayinlandi (bir kez): {self.map_size_m}x{self.map_size_m}m')
+
+    def harita_olustur(self):
         msg = OccupancyGrid()
         
         # Header Bilgileri
@@ -58,9 +60,7 @@ class EmptyMapPublisher(Node):
         # 100x100m alanı "0" (Boş) ile dolduruyoruz.
         # Python listesi oluşturuyoruz: [0, 0, 0, ...]
         msg.data = [0] * (self.grid_width * self.grid_height)
-
-        self.publisher_.publish(msg)
-        # self.get_logger().info('Harita yayinlaniyor...')
+        return msg
 
 def main(args=None):
     rclpy.init(args=args)
