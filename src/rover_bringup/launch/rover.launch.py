@@ -85,7 +85,7 @@ def generate_launch_description():
             parameters=[{
                 'port': '/dev/ttyUSB0',
                 'baudrate': 115200,
-                'message_type': 'binary', # binary or ascii
+                'message_type': 'ascii', # alici ASCII (#BESTPOSA/#HEADINGA) veriyor - 2026-10-20 olculdu
                 'ntrip_enable': ntrip is not None,
                 'ntrip_host': '212.156.70.42',
                 'ntrip_port': 2101,

@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -11,15 +12,16 @@ from fastapi.staticfiles import StaticFiles
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 import time
 
 
 from robot_localization.srv import FromLL, ToLL
-from geographic_msgs.msg import GeoPoint 
-from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus
+from geographic_msgs.msg import GeoPoint
+from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
-from nav2_msgs.action import NavigateThroughPoses
+from nav2_msgs.action import NavigateThroughPoses, FollowPath
 from visualization_msgs.msg import Marker, MarkerArray
 
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
@@ -61,6 +63,13 @@ class WebBridgeNode(Node):
         self.odom_topic = self.declare_parameter("odom_topic", "/odometry/local").value
         self.cmd_vel_topic = self.declare_parameter("cmd_vel_topic", "/cmd_vel_stop").value
         self.heading_topic = self.declare_parameter("heading_topic", "/gps/imu").value
+
+        # GOREV MODU:
+        #   True  = NavigateThroughPoses (eski: NavFn planner + BT replan)
+        #   False = FollowPath (YENI: planner YOK, WP'ler arasi birebir duz cizgi
+        #           enterpole edilip dogrudan controller'a verilir -> replan/hipotenus
+        #           kaynakli cizgiden sapma ortadan kalkar)
+        self.use_planner_mission = self.declare_parameter("use_planner_mission", False).value
         self.fromll_client = self.create_client(FromLL, '/fromLL')
         self.toll_client = self.create_client(ToLL, '/toLL')
         self.marker_pub = self.create_publisher(MarkerArray, '/waypoint_markers', 10)
@@ -81,9 +90,29 @@ class WebBridgeNode(Node):
         self._gps_ts: Optional[float] = None  # time.time() of last received NavSatFix
 
         self._trace: List[Dict[str, float]] = []
-        self._trace_max = 1000
+        # 0.5m aralikli noktalarla 20000 nokta = ~10km iz. Clear butonuna
+        # basilmadikca silinmez (eskiden 1000 nokta @20Hz = ~50sn'de siliniyordu).
+        self._trace_max = 20000
+        self._trace_min_dist_sq = 0.25  # 0.5m^2: bundan az hareket ettiyse nokta ekleme
 
         self._mission_state: str = "IDLE"
+
+        # --- Lidar 2B engel katmani ---
+        # Abonelik SADECE lidar sekmesi acikken kurulur (ws_lidar client sayaci);
+        # yoksa 10Hz x 2.4MB PointCloud2 deserializasyonu Pi'de bosuna CPU yakar.
+        self.lidar_topic = self.declare_parameter("lidar_topic", "/lidar_points").value
+        # Sensore gore yukseklik filtresi: zemin donusunu at, engel bandini tut.
+        # Lidar montaj yuksekligine gore ayarlanmali (z=0 sensor duzlemi).
+        self._lidar_z_min = float(self.declare_parameter("lidar_z_min", -0.3).value)
+        self._lidar_z_max = float(self.declare_parameter("lidar_z_max", 1.2).value)
+        self._lidar_bins = 360           # 1 derece cozunurluk
+        self._lidar_min_range = 0.5      # arac gövdesi/yakin donusler
+        self._lidar_max_range = 30.0
+        self._lidar_sub = None
+        self._lidar_clients = 0
+        self._lidar_last_proc = 0.0
+        self._lidar_scan: Optional[List[float]] = None
+        self._lidar_ts: Optional[float] = None
 
         self.create_subscription(NavSatFix, self.gps_topic, self._on_gps, 10)
         self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
@@ -92,6 +121,10 @@ class WebBridgeNode(Node):
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
         self._nav_client = ActionClient(self, NavigateThroughPoses, 'navigate_through_poses')
+        self._follow_client = ActionClient(self, FollowPath, 'follow_path')
+        # Duz cizgi modunda planner olmadigi icin /plan'i biz yayinliyoruz
+        # (webui rota cizgisi + mission_logger bundan besleniyor)
+        self.plan_pub = self.create_publisher(NavPath, '/plan', 10)
         self._current_goal_handle = None
 
         # Emergency stop state: when True publish zero cmd_vel continuously
@@ -167,9 +200,70 @@ class WebBridgeNode(Node):
             self._gps_ts = None
 
         if self._lat and self._lon:
-            self._trace.append({"lat": self._lat, "lon": self._lon})
-            if len(self._trace) > self._trace_max:
-                self._trace = self._trace[-self._trace_max:]
+            # Mesafe filtresi: son noktadan >=0.5m hareket ettiyse ekle.
+            # (GPS 20Hz; filtresiz buffer saniyeler icinde dolup eski izi siliyordu)
+            add_point = True
+            if self._trace:
+                last = self._trace[-1]
+                dlat_m = (self._lat - last["lat"]) * 111320.0
+                dlon_m = (self._lon - last["lon"]) * 111320.0 * math.cos(math.radians(self._lat))
+                add_point = (dlat_m * dlat_m + dlon_m * dlon_m) >= self._trace_min_dist_sq
+            if add_point:
+                self._trace.append({"lat": self._lat, "lon": self._lon})
+                if len(self._trace) > self._trace_max:
+                    self._trace = self._trace[-self._trace_max:]
+    def lidar_client_add(self):
+        self._lidar_clients += 1
+        if self._lidar_sub is None:
+            qos = QoSProfile(depth=1,
+                             reliability=ReliabilityPolicy.BEST_EFFORT,
+                             history=HistoryPolicy.KEEP_LAST)
+            self._lidar_sub = self.create_subscription(
+                PointCloud2, self.lidar_topic, self._on_lidar, qos)
+            self.get_logger().info("Lidar aboneligi acildi (web client bagli).")
+
+    def lidar_client_remove(self):
+        self._lidar_clients = max(0, self._lidar_clients - 1)
+        if self._lidar_clients == 0 and self._lidar_sub is not None:
+            self.destroy_subscription(self._lidar_sub)
+            self._lidar_sub = None
+            self._lidar_scan = None
+            self._lidar_ts = None
+            self.get_logger().info("Lidar aboneligi kapatildi (client kalmadi).")
+
+    def _on_lidar(self, msg: PointCloud2):
+        now = time.monotonic()
+        if now - self._lidar_last_proc < 0.2:  # en fazla 5 Hz isle
+            return
+        self._lidar_last_proc = now
+        try:
+            offs = {f.name: f.offset for f in msg.fields}
+            dtype = np.dtype({'names': ['x', 'y', 'z'],
+                              'formats': ['<f4', '<f4', '<f4'],
+                              'offsets': [offs['x'], offs['y'], offs['z']],
+                              'itemsize': msg.point_step})
+            pts = np.frombuffer(msg.data, dtype=dtype)
+            x, y, z = pts['x'], pts['y'], pts['z']
+
+            m = (np.isfinite(x) & np.isfinite(y)
+                 & (z >= self._lidar_z_min) & (z <= self._lidar_z_max))
+            x, y = x[m], y[m]
+            r = np.hypot(x, y)
+            m2 = (r >= self._lidar_min_range) & (r <= self._lidar_max_range)
+            x, y, r = x[m2], y[m2], r[m2]
+
+            # Polar histogram: her 1 derecelik dilimde en yakin donus.
+            # Bin i acisi: -pi + (i+0.5)*2pi/N (ROS: x ileri, y sol, CCW)
+            nb = self._lidar_bins
+            idx = ((np.arctan2(y, x) + np.pi) / (2.0 * np.pi) * nb).astype(np.int32) % nb
+            scan = np.full(nb, np.inf, dtype=np.float32)
+            np.minimum.at(scan, idx, r)
+            scan[~np.isfinite(scan)] = 0.0  # 0 = o yonde engel yok
+            self._lidar_scan = [round(float(v), 2) for v in scan]
+            self._lidar_ts = time.time()
+        except Exception as e:
+            self.get_logger().warn(f"Lidar isleme hatasi: {e}")
+
     def _on_heading(self, msg: Imu):
         q = msg.orientation
         heading_deg = quat_to_heading(q.x, q.y, q.z, q.w)
@@ -285,7 +379,7 @@ class WebBridgeNode(Node):
                 "age_s": round(gps_age, 3) if gps_age is not None else None,
             },
             "mission_state": self._mission_state,
-            "trace": self._trace[-600:],
+            "trace": self._trace,  # tam iz; silme sadece Clear butonu ile
             "path": self._current_path_ll,
         }
 
@@ -411,24 +505,69 @@ class WebBridgeNode(Node):
             self.get_logger().error(f"Servis çağrısı hatası: {e}")
             return None, None
 
+    def _make_pose(self, x, y, yaw):
+        pose = PoseStamped()
+        pose.header.frame_id = 'map'
+        pose.header.stamp = self.get_clock().now().to_msg()
+        pose.pose.position.x = x
+        pose.pose.position.y = y
+        pose.pose.orientation.z = math.sin(yaw / 2.0)
+        pose.pose.orientation.w = math.cos(yaw / 2.0)
+        return pose
+
+    def _build_wp_poses(self, map_points):
+        """WP listesinden, her biri sonraki noktaya bakan PoseStamped listesi."""
+        poses = []
+        for i, pt in enumerate(map_points):
+            yaw = 0.0
+            if i < len(map_points) - 1:
+                nxt = map_points[i + 1]
+                yaw = math.atan2(nxt['y'] - pt['y'], nxt['x'] - pt['x'])
+            elif i > 0:
+                prv = map_points[i - 1]
+                yaw = math.atan2(pt['y'] - prv['y'], pt['x'] - prv['x'])
+            poses.append(self._make_pose(pt['x'], pt['y'], yaw))
+        return poses
+
+    def _build_straight_path(self, map_points, step=0.3):
+        """
+        WP'ler arasi BIREBIR duz cizgi: poligonu 'step' araliklarla enterpole eder.
+        Planner yok -> hipotenus/replan sapmasi yok; RPP cizgiden sapinca
+        cizgiye GERI DONER (asil istenen davranis).
+        """
+        path = NavPath()
+        path.header.frame_id = 'map'
+        path.header.stamp = self.get_clock().now().to_msg()
+        for i in range(len(map_points) - 1):
+            a, b = map_points[i], map_points[i + 1]
+            seg_dx, seg_dy = b['x'] - a['x'], b['y'] - a['y']
+            seg_len = math.hypot(seg_dx, seg_dy)
+            if seg_len < 1e-6:
+                continue
+            yaw = math.atan2(seg_dy, seg_dx)
+            n = max(1, int(seg_len / step))
+            for k in range(n):
+                f = k / n
+                path.poses.append(self._make_pose(a['x'] + f * seg_dx,
+                                                  a['y'] + f * seg_dy, yaw))
+        # son nokta
+        last = map_points[-1]
+        prev = map_points[-2] if len(map_points) > 1 else last
+        end_yaw = math.atan2(last['y'] - prev['y'], last['x'] - prev['x'])
+        path.poses.append(self._make_pose(last['x'], last['y'], end_yaw))
+        return path
+
     async def send_mission_latlon(self, waypoints: List[Dict[str, float]]):
         """
-        Waypoint listesini alır, dönüştürür ve Nav2'ye gönderir.
+        Waypoint listesini alır, dönüştürür ve göreve başlatır.
+        use_planner_mission=True  -> NavigateThroughPoses (planner + BT)
+        use_planner_mission=False -> FollowPath (duz cizgi, planner yok)
         """
-        # 1. Action Client Kontrolü
-        if not self._nav_client.wait_for_server(timeout_sec=2.0):
-            self.get_logger().error("Nav2 Action Server (/navigate_through_poses) bulunamadı!")
-            raise RuntimeError("Nav2 sistemi hazır değil. (Simülasyon veya Robot açık mı?)")
+        self.get_logger().info(f"{len(waypoints)} noktalı görev hazırlanıyor "
+                               f"(mod: {'PLANNER' if self.use_planner_mission else 'DUZ CIZGI'})...")
 
-        self.get_logger().info(f"{len(waypoints)} noktalı görev hazırlanıyor...")
-
-        # NavigateThroughPoses: tüm noktaları tek rota olarak işler, durmadan geçer
-        goal_msg = NavigateThroughPoses.Goal()
-        
-        # 2. Tüm noktaları dönüştür
-        valid_points = 0
+        # 1. Tüm noktaları map koordinatına dönüştür
         map_points = []
-        
         for i, wp in enumerate(waypoints):
             lat = wp.get('lat')
             lon = wp.get('lon')
@@ -437,44 +576,57 @@ class WebBridgeNode(Node):
             if map_x is not None:
                 map_points.append({'x': map_x, 'y': map_y})
 
-        for i, pt in enumerate(map_points):
-            pose = PoseStamped()
-            pose.header.frame_id = 'map'
-            pose.header.stamp = self.get_clock().now().to_msg()
-            pose.pose.position.x = pt['x']
-            pose.pose.position.y = pt['y']
-            
-            # Sonraki noktaya bakacak şekilde yaw hesapla
-            yaw = 0.0
-            if i < len(map_points) - 1:
-                next_pt = map_points[i+1]
-                yaw = math.atan2(next_pt['y'] - pt['y'], next_pt['x'] - pt['x'])
-            elif valid_points > 0: # Son nokta için önceki açıyı koru
-                prev_pt = map_points[i-1]
-                yaw = math.atan2(pt['y'] - prev_pt['y'], pt['x'] - prev_pt['x'])
-                
-            pose.pose.orientation.z = math.sin(yaw / 2.0)
-            pose.pose.orientation.w = math.cos(yaw / 2.0)
-            
-            goal_msg.poses.append(pose)
-            valid_points += 1
-
-        if valid_points == 0:
+        if not map_points:
             raise RuntimeError("Hiçbir waypoint geçerli bir harita koordinatına dönüştürülemedi!")
 
-        self.get_logger().info(f"Nav2'ye {valid_points} noktalı görev gönderiliyor...")
+        wp_poses = self._build_wp_poses(map_points)
 
-        self.publish_markers(goal_msg)
-        send_goal_future = self._nav_client.send_goal_async(goal_msg)
+        # RViz/logger markerlari (her iki modda da WP'ler yayinlanir)
+        from types import SimpleNamespace
+        self.publish_markers(SimpleNamespace(poses=wp_poses))
+
+        if self.use_planner_mission:
+            # ============ ESKI MOD: NavigateThroughPoses ============
+            if not self._nav_client.wait_for_server(timeout_sec=2.0):
+                self.get_logger().error("Nav2 Action Server (/navigate_through_poses) bulunamadı!")
+                raise RuntimeError("Nav2 sistemi hazır değil. (Simülasyon veya Robot açık mı?)")
+
+            goal_msg = NavigateThroughPoses.Goal()
+            goal_msg.poses = wp_poses
+            self.get_logger().info(f"Nav2'ye {len(wp_poses)} noktalı görev gönderiliyor (planner)...")
+            send_goal_future = self._nav_client.send_goal_async(goal_msg)
+        else:
+            # ============ YENI MOD: FollowPath (duz cizgi) ============
+            if not self._follow_client.wait_for_server(timeout_sec=2.0):
+                self.get_logger().error("FollowPath Action Server (/follow_path) bulunamadı!")
+                raise RuntimeError("Controller server hazır değil. (Robot açık mı?)")
+
+            # Robotun mevcut konumunu yolun basina ekle (GPS'ten cevir);
+            # olmazsa yol ilk WP'den baslar (RPP en yakin noktadan devam eder).
+            pts = list(map_points)
+            if self._lat and self._lon:
+                rx, ry = await self.get_map_coordinates(self._lat, self._lon)
+                if rx is not None:
+                    pts.insert(0, {'x': rx, 'y': ry})
+
+            path = self._build_straight_path(pts)
+            self.plan_pub.publish(path)   # webui + logger icin
+            goal_msg = FollowPath.Goal()
+            goal_msg.path = path
+            goal_msg.controller_id = 'FollowPath'
+            goal_msg.goal_checker_id = 'goal_checker'
+            self.get_logger().info(
+                f"Controller'a {len(path.poses)} noktalı DUZ CIZGI yolu gönderiliyor...")
+            send_goal_future = self._follow_client.send_goal_async(goal_msg)
 
         while not send_goal_future.done():
             await asyncio.sleep(0.02)
 
-        # 4. Sonucu İşle
+        # Sonucu İşle
         goal_handle = send_goal_future.result()
 
         if not goal_handle.accepted:
-            self.get_logger().error('Görev Nav2 tarafından reddedildi!')
+            self.get_logger().error('Görev reddedildi!')
             self._mission_state = "MISSION_REJECTED"
             return
 
@@ -564,6 +716,42 @@ async def ws_endpoint(ws: WebSocket):
             await ws.send_json(ros_node.telemetry())
     except Exception:
         pass
+
+
+@app.websocket("/ws_lidar")
+async def ws_lidar_endpoint(ws: WebSocket):
+    await ws.accept()
+    ros_node.lidar_client_add()
+
+    async def rx_config():
+        # Istemciden canli filtre ayari: {"z_min": ..., "z_max": ...}
+        # (zemin donusu filtresi; sensor yerde/montajda farkli deger ister)
+        while True:
+            data = await ws.receive_json()
+            if "z_min" in data:
+                ros_node._lidar_z_min = float(data["z_min"])
+            if "z_max" in data:
+                ros_node._lidar_z_max = float(data["z_max"])
+
+    rx_task = asyncio.get_event_loop().create_task(rx_config())
+    try:
+        while True:
+            await asyncio.sleep(0.2)  # 5 Hz
+            age = (time.time() - ros_node._lidar_ts) if ros_node._lidar_ts else None
+            await ws.send_json({
+                "ranges": ros_node._lidar_scan,
+                "bins": ros_node._lidar_bins,
+                "min_range": ros_node._lidar_min_range,
+                "max_range": ros_node._lidar_max_range,
+                "z_min": ros_node._lidar_z_min,
+                "z_max": ros_node._lidar_z_max,
+                "age_s": round(age, 2) if age is not None else None,
+            })
+    except Exception:
+        pass
+    finally:
+        rx_task.cancel()
+        ros_node.lidar_client_remove()
 
 
 @app.post("/api/stop")
