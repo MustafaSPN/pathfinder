@@ -989,6 +989,21 @@
         min-height: 90px;
       }
     }
+    /* Klavye (WASD) gostergesi */
+    .keys { display: grid; grid-template-columns: repeat(3, 34px); gap: 6px; justify-content: center; margin-top: 10px; }
+    .keys .key { height: 34px; border: 1px solid var(--border); border-radius: 8px; display: grid; place-items: center;
+      font: 600 13px ui-monospace, monospace; color: var(--muted); background: rgba(15, 24, 34, .7); transition: all .08s; }
+    .keys .key.on { background: var(--accent); color: #0b1220; border-color: var(--accent); }
+    .keys .bos { visibility: hidden; }
+
+    /* Telefon kokpiti karti */
+    .tel-karar { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; }
+    .tel-karar .nokta { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 4px rgba(255,255,255,.06); }
+    .tel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+    .tel-grid b { color: #e5e7eb; font-weight: 600; }
+    .tel-neden { margin-top: 8px; font-size: 13px; min-height: 18px; }
+    .tel-btn { width: 100%; margin-top: 12px; }
+    .tel-btn.acik { background: var(--bad); border-color: var(--bad); color: #fff; }
   </style>
 </head>
 
@@ -1077,6 +1092,23 @@
           </div>
         </div>
 
+        <!-- Telefon kokpiti: kamera ile otonom surus -->
+        <div class="card" id="telCard">
+          <div class="card-h"><span>📱 Phone Pilot</span><span class="mono" id="telBaglanti">bağlı değil</span></div>
+          <div class="card-b">
+            <div class="tel-karar"><span class="nokta" id="telNokta"></span><span id="telKarar">—</span></div>
+            <div class="tel-neden" id="telNeden">Pi'de telefon_pilot çalışmıyor.</div>
+            <div class="tel-grid">
+              <span>Hedef <b id="telHedef">—</b></span>
+              <span>Komut <b id="telKomut">—</b></span>
+              <span>Telefon <b id="telIp">—</b></span>
+              <span>Veri <b id="telHz">—</b></span>
+            </div>
+            <button class="tel-btn" id="telBtn" disabled>Telefon sürüşünü aç</button>
+            <div class="hint" style="margin-top:8px;">Haritadan hedef ver, sonra aç. Joystick / WASD her zaman önceliklidir; STOP sürüşü kapatır.</div>
+          </div>
+        </div>
+
         <!-- Waypoints (collapsible, scrollable body) — shown in Autonom mode -->
         <div class="card collapsible" id="wpCard">
           <div class="card-h" id="wpHeader">
@@ -1131,6 +1163,11 @@ Example:
                 <div class="joy-knob" id="joyKnob"></div>
               </div>
               <div class="hint" style="text-align:center;">Drag the knob to drive. Release to stop.</div>
+              <div class="keys" title="Klavye: W/A/S/D veya ok tuşları · Shift = yarım hız · Boşluk = dur">
+                <span class="bos"></span><span class="key" data-k="w">W</span><span class="bos"></span>
+                <span class="key" data-k="a">A</span><span class="key" data-k="s">S</span><span class="key" data-k="d">D</span>
+              </div>
+              <div class="hint" style="text-align:center;">Keyboard: W/A/S/D or arrows · Shift = half speed · Space = stop</div>
             </div>
           </div>
         </div>
@@ -1571,6 +1608,8 @@ Example:
         $("gpsStatus").textContent = '-';
       }
 
+      telefonGuncelle(msg.telefon ?? null);
+
       const st = msg.mission_state ?? "-";
       $("missionStateMini").textContent = `STATE: ${st}`;
 
@@ -1847,7 +1886,102 @@ Example:
       knob.addEventListener('touchstart', startDrag, { passive: false });
       window.addEventListener('touchmove', moveDrag, { passive: false });
       window.addEventListener('touchend', stopDrag);
+
+      // Klavye: W/A/S/D veya ok tuslari (sadece Manual modda), Shift = yarim hiz, Bosluk = dur.
+      // Joystick ile ayni yoldan gider: backend kalkis/durusu rampa ile yumusatir.
+      const tusHarita = { KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyA: 'a', ArrowLeft: 'a', KeyD: 'd', ArrowRight: 'd' };
+      const basili = new Set();
+      let yavas = false;
+
+      function yaziAlaninda(e) {
+        const t = e.target;
+        return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+      }
+
+      function klavyeUygula() {
+        document.querySelectorAll('.keys .key').forEach(k => k.classList.toggle('on', basili.has(k.dataset.k)));
+        if (dragging) return;                       // fare/dokunma surerken klavye karismasin
+        const linSpeed = parseFloat($("inputLinSpeed").value) || 0.5;
+        const angSpeed = parseFloat($("inputAngSpeed").value) || 30;
+        const carpan = yavas ? 0.5 : 1;
+        const ileri = (basili.has('w') ? 1 : 0) - (basili.has('s') ? 1 : 0);
+        const sol = (basili.has('a') ? 1 : 0) - (basili.has('d') ? 1 : 0);
+        curLin = +(ileri * linSpeed * carpan).toFixed(3);
+        curAng = +(sol * angSpeed * carpan).toFixed(2);
+        $("joyOutput").textContent = `lin: ${curLin} · ang: ${curAng}`;
+        if (basili.size) {
+          sendCmd();
+          if (!sendTimer) sendTimer = setInterval(sendCmd, 100);   // 10 Hz
+        } else {
+          if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
+          postJSON('/api/cmd_vel_joy', { linear: 0, angular: 0 }).catch(() => { });
+        }
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if (controlMode !== 'manual' || yaziAlaninda(e)) return;
+        if (e.code === 'Space') { e.preventDefault(); basili.clear(); klavyeUygula(); return; }
+        const k = tusHarita[e.code];
+        if (!k) return;
+        e.preventDefault();
+        yavas = e.shiftKey;
+        if (e.repeat && basili.has(k)) return;
+        basili.add(k);
+        klavyeUygula();
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.key === 'Shift') { yavas = false; if (basili.size) klavyeUygula(); return; }
+        const k = tusHarita[e.code];
+        if (!k || !basili.has(k)) return;
+        basili.delete(k);
+        klavyeUygula();
+      });
+      // Sekme/pencere odagi kaybolursa tuslar "takili" kalmasin
+      window.addEventListener('blur', () => { if (basili.size) { basili.clear(); klavyeUygula(); } });
     })();
+
+    // ---------------------------
+    // Telefon pilotu karti
+    // ---------------------------
+    const TEL_RENK = { SUR: '#22c55e', DUR: '#ef4444', IPTAL: '#a855f7', KOPUK: '#f59e0b', BEKLE: '#eab308' };
+    const TEL_AD = { SUR: 'SÜR', DUR: 'DUR', IPTAL: 'STOP', KOPUK: 'TELEFON YOK', BEKLE: 'BEKLE' };
+    let telIzin = false;
+
+    function telefonGuncelle(t) {
+      const btn = $("telBtn");
+      if (!t) {
+        $("telBaglanti").textContent = 'bağlı değil';
+        $("telKarar").textContent = '—';
+        $("telKarar").style.color = '';
+        $("telNokta").style.background = '';
+        $("telNeden").textContent = "Pi'de telefon_pilot çalışmıyor.";
+        ['telHedef', 'telKomut', 'telIp', 'telHz'].forEach(id => $(id).textContent = '—');
+        btn.disabled = true; telIzin = false; btn.classList.remove('acik'); btn.textContent = 'Telefon sürüşünü aç';
+        return;
+      }
+      telIzin = !!t.izin;
+      $("telBaglanti").textContent = telIzin ? 'SÜRÜYOR' : 'hazır';
+      $("telKarar").textContent = TEL_AD[t.karar] ?? t.karar;
+      $("telKarar").style.color = TEL_RENK[t.karar] ?? '';
+      $("telNokta").style.background = TEL_RENK[t.karar] ?? '';
+      $("telNeden").textContent = [t.neden, t.olay].filter(Boolean).join(' · ') || ' ';
+      $("telHedef").textContent = t.hedef_m != null ? `${t.hedef_m} m` : 'yok';
+      $("telKomut").textContent = `${t.v} m/s, ${t.w} rad/s`;
+      $("telIp").textContent = t.telefon ?? '—';
+      $("telHz").textContent = t.hz ? `${t.hz} Hz${t.gecikme_ms != null ? `, ${t.gecikme_ms} ms` : ''}` : '—';
+      btn.disabled = false;
+      btn.classList.toggle('acik', telIzin);
+      btn.textContent = telIzin ? 'Telefon sürüşünü kapat' : 'Telefon sürüşünü aç';
+    }
+
+    $("telBtn").addEventListener('click', async () => {
+      const acik = !telIzin;
+      if (acik && !confirm('Robot telefonun kararlarıyla hareket edecek. Çevre güvenli mi?')) return;
+      try {
+        const r = await postJSON('/api/telefon_surus', { acik });
+        log(r && r.ok ? 'I' : 'E', r && r.ok ? `Telefon sürüşü ${acik ? 'AÇIK' : 'KAPALI'}` : `Telefon sürüşü: ${r?.error ?? 'hata'}`);
+      } catch (e) { log('E', `Telefon sürüşü: ${e}`); }
+    });
 
     // ---------------------------
     // Lidar tab: 2B engel katmani (kusbakisi radar)

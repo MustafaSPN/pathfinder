@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -23,6 +24,7 @@ from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses, FollowPath
 from visualization_msgs.msg import Marker, MarkerArray
+from std_msgs.msg import Bool, String
 
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
 
@@ -120,6 +122,12 @@ class WebBridgeNode(Node):
         self.create_subscription(NavPath, '/plan', self._on_plan, 10)
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
+
+        # Telefon kokpiti (apps/telefon_pilot): durumu goster, surus iznini ver/al
+        self._telefon: Optional[Dict[str, Any]] = None
+        self._telefon_ts: Optional[float] = None
+        self.create_subscription(String, '/telefon/pilot', self._on_telefon, 10)
+        self.telefon_izin_pub = self.create_publisher(Bool, '/telefon/surus_izni', 10)
 
         # Joystick yumusatma (rampa): web'den gelen hedef hiza ivme sinirlariyla yaklasilir.
         # Acil dur (/cmd_vel_stop) bu yoldan gecmez, aninda etkilidir.
@@ -391,12 +399,31 @@ class WebBridgeNode(Node):
                 "age_s": round(gps_age, 3) if gps_age is not None else None,
             },
             "mission_state": self._mission_state,
+            "telefon": self._telefon_durum(),
             "trace": self._trace,  # tam iz; silme sadece Clear butonu ile
             "path": self._current_path_ll,
         }
 
+    def _on_telefon(self, msg: String):
+        try:
+            self._telefon = json.loads(msg.data)
+            self._telefon_ts = time.time()
+        except ValueError:
+            pass
+
+    def _telefon_durum(self) -> Optional[Dict[str, Any]]:
+        """Telefon pilotunun son durumu; pilot calismiyorsa None."""
+        if self._telefon is None or self._telefon_ts is None or time.time() - self._telefon_ts > 2.0:
+            return None
+        return self._telefon
+
+    def set_telefon_surus(self, acik: bool):
+        self.telefon_izin_pub.publish(Bool(data=bool(acik)))
+        self.get_logger().warn(f"Telefon surusu {'ACIK' if acik else 'KAPALI'}")
+
     def emergency_stop(self):
         """Engage emergency stop: publish zero cmd_vel immediately and start continuous publishing."""
+        self.set_telefon_surus(False)
         msg = Twist()
         # publish immediate few messages for robustness
         for _ in range(5):
@@ -820,6 +847,14 @@ async def api_cancel():
 async def api_clear_trace():
     if ros_node:
         ros_node.clear_trace()
+    return {"ok": True}
+
+
+@app.post("/api/telefon_surus")
+async def api_telefon_surus(payload: Dict[str, Any]):
+    if ros_node._telefon_durum() is None and payload.get("acik"):
+        return {"ok": False, "error": "telefon pilotu calismiyor"}
+    ros_node.set_telefon_surus(bool(payload.get("acik", False)))
     return {"ok": True}
 
 
