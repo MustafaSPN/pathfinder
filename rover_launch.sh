@@ -11,7 +11,7 @@ ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_
 # ---------------
 
 # Konteynerdeki rover surecleri (tmux kapansa bile bunlar yasamaya devam eder)
-SURECLER="ros2 launch|ros2 run|micro_ros_agent|uvicorn"
+SURECLER="ros2 launch|ros2 run|micro_ros_agent|uvicorn|telefon_pilot"
 
 calisanlar() {
     docker exec $CONTAINER pgrep -af "$SURECLER" 2>/dev/null | grep -v pgrep
@@ -105,6 +105,17 @@ sleep $DELAY
 tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
 tmux send-keys "cd apps/pathfinder_webapp/backend/" C-m
 tmux send-keys "python3 -m uvicorn app:app --host 0.0.0.0 --port 8000" C-m
+
+
+# ---------------------------------------------------------
+# 5. PENCERE: Telefon pilotu (kamera ile surus; web'den acilmadikca robotu surmez)
+# ---------------------------------------------------------
+tmux split-window -v
+
+tmux send-keys "docker exec -it $CONTAINER bash" C-m
+sleep $DELAY
+tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
+tmux send-keys "python3 apps/telefon_pilot/telefon_pilot.py" C-m
 
 
 # ---------------------------------------------------------

@@ -7,14 +7,15 @@ Telefon (UDP 5005, Pi'nin "pathfinder" Wi-Fi agi uzerinden) her karede yollar:
 
 Bu dugum:
   * Web arayuzunden verilen hedefi (/plan'in son noktasi) robota gore (ileri, sag) hesaplayip
-    telefona yollar (UDP 5006). Telefon rotasini bu yone cizer.
-  * Telefon surusu ACIKSA (web arayuzundeki anahtar -> /telefon/surus_izni = True):
-        SUR    -> /cmd_vel_telefon: v = hiz / (1 + 2|k|), w = -v * k   (twist_mux onceligi 15)
-        DUR    -> /cmd_vel_stop'a sifir (oncelik 100, Nav2 ve telefonu ezer)
-        IPTAL  -> Nav2 hedefleri iptal + 2 s sifir hiz, telefon surusu kapanir
-        hedefe 1 m kala -> dur, Nav2 hedefini iptal et, telefon surusu kapanir
-        telefon verisi 0.5 s gelmezse -> dur
-    Joystick (oncelik 20) her zaman telefonun ustundedir: elle mudahale aninda gecer.
+    telefona yollar (UDP 5006, 5 Hz; hedef yoksa da Pi'nin canli oldugu ve izin durumu gider).
+  * Telefon surusu yalnizca web'den acilinca (/telefon/surus_izni = True) VE haritada hedef varken baslar.
+    Acildigi anda Nav2 hedefleri iptal edilir (pilot cokerse Nav2 alttan surmesin diye).
+    Tum komutlar /cmd_vel_telefon'a gider (twist_mux onceligi 15):
+        SUR                       -> v = hiz / (1 + 2|k|), w = -v * k
+        DUR / BEKLE / veri kesik  -> sifir (Nav2'yi bastirir; joystick yine gecer)
+        IPTAL / hedefe 1 m kala   -> 2 s sifir, telefon surusu kapanir
+    Oncelik: web STOP (/cmd_vel_stop, 100) > joystick/WASD (20) > telefon (15) > Nav2 (10).
+    Pilot /cmd_vel_stop'a hic yazmaz; acil durdurma yalnizca web STOP'undadir.
   * Durumu /telefon/pilot (JSON) olarak yayinlar; web arayuzu bunu gosterir.
 
     source /opt/ros/humble/setup.bash
@@ -52,7 +53,6 @@ class TelefonPilot(Node):
         self.p_zemin = self.create_publisher(Float32, "/telefon/zemin_orani", 10)
         self.p_nesne = self.create_publisher(String, "/telefon/nesneler", 10)
         self.p_cmd = self.create_publisher(Twist, "/cmd_vel_telefon", 10)
-        self.p_stop = self.create_publisher(Twist, "/cmd_vel_stop", 10)
         self.create_subscription(Path, "/plan", self.plan_al, 10)
         self.create_subscription(Bool, "/telefon/surus_izni", self.izin_al, 10)
 
@@ -88,12 +88,20 @@ class TelefonPilot(Node):
     # ------------------------------------------------------------ girdiler
 
     def izin_al(self, m: Bool):
-        if m.data != self.izin:
-            self.izin = m.data
-            self.olay = "telefon sürüşü açıldı" if m.data else "telefon sürüşü kapatıldı"
+        if m.data == self.izin:
+            return
+        if m.data and self.hedef is None:
+            self.olay = "hedef yok: önce haritadan hedef ver"
             self.get_logger().warn(self.olay)
-            if not m.data:
-                self.p_cmd.publish(Twist())
+            return
+        self.izin = m.data
+        if m.data:
+            self.nav2_iptal()                 # surusu telefon devralir; Nav2 alttan surmesin
+            self.olay = "telefon sürüşü açıldı"
+        else:
+            self.olay = "telefon sürüşü kapatıldı"
+            self.p_cmd.publish(Twist())
+        self.get_logger().warn(self.olay)
 
     def plan_al(self, msg: Path):
         if not msg.poses or msg.header.frame_id not in ("map", ""):
@@ -114,21 +122,19 @@ class TelefonPilot(Node):
         return t.transform.translation.x, t.transform.translation.y, yaw
 
     def hedef_gonder(self):
-        if self.hedef is None:
-            self.hedef_mesafe = None
-            return
-        r = self.robot_map()
+        """Telefona: Pi canli, surus izni, varsa hedefin robota gore konumu (ileri, sag)."""
+        mesaj = {"gorev": self.gorev, "izin": self.izin}
+        r = self.robot_map() if self.hedef is not None else None
         if r is None:
-            return
-        x, y, yaw = r
-        dx, dy = self.hedef[0] - x, self.hedef[1] - y
-        self.hedef_mesafe = math.hypot(dx, dy)
-        if self.telefon is None:
-            return
-        ileri = math.cos(yaw) * dx + math.sin(yaw) * dy - self.kamera_x
-        sol = -math.sin(yaw) * dx + math.cos(yaw) * dy
-        veri = json.dumps({"hedef_ileri": ileri, "hedef_yanal": -sol, "gorev": self.gorev}).encode()
-        self.gonder.sendto(veri, (self.telefon, PORT_GONDER))
+            self.hedef_mesafe = None
+        else:
+            x, y, yaw = r
+            dx, dy = self.hedef[0] - x, self.hedef[1] - y
+            self.hedef_mesafe = math.hypot(dx, dy)
+            mesaj["hedef_ileri"] = math.cos(yaw) * dx + math.sin(yaw) * dy - self.kamera_x
+            mesaj["hedef_yanal"] = math.sin(yaw) * dx - math.cos(yaw) * dy     # sag +
+        if self.telefon is not None:
+            self.gonder.sendto(json.dumps(mesaj).encode(), (self.telefon, PORT_GONDER))
 
     def oku(self):
         while True:
@@ -152,13 +158,16 @@ class TelefonPilot(Node):
 
     # ------------------------------------------------------------ surus
 
-    def gorevi_iptal(self, neden):
+    def nav2_iptal(self):
         for c in self.iptaller:
             if c.service_is_ready():
                 c.call_async(CancelGoal.Request())        # bos istek = tum hedefleri iptal
+
+    def surusu_bitir(self, neden):
+        self.nav2_iptal()
         self.izin = False
         self.olay = neden
-        self.get_logger().error(f"GOREV IPTAL: {neden}")
+        self.get_logger().error(f"TELEFON SURUSU BITTI: {neden}")
 
     def dongu(self):
         simdi = time.monotonic()
@@ -167,22 +176,21 @@ class TelefonPilot(Node):
         komut = Twist()
         if self.izin:
             if self.hedef_mesafe is not None and self.hedef_mesafe < VARIS_M:
-                self.gorevi_iptal("hedefe varıldı")
-                self.hedef = None
+                self.surusu_bitir("hedefe varıldı")
+                self.hedef, self.gorev = None, ""
                 self.stop_bitis = simdi + 2.0
             elif karar == "IPTAL":
-                self.gorevi_iptal(f"telefon STOP: {self.son.get('neden', '')}")
+                self.surusu_bitir(f"telefon STOP: {self.son.get('neden', '')}")
                 self.stop_bitis = simdi + 2.0
-            elif karar in ("DUR", "KOPUK"):
-                self.p_stop.publish(Twist())
-            elif karar == "SUR":
+            elif karar == "SUR" and self.hedef_mesafe is not None:
                 k = float(self.son.get("rota_egrilik", 0.0))
                 v = self.hiz / (1 + 2 * abs(k))
                 komut.linear.x = v
                 komut.angular.z = -v * k            # telefonda sag +, ROS'ta sola donus +
-                self.p_cmd.publish(komut)
-        if simdi < self.stop_bitis:
-            self.p_stop.publish(Twist())
+            # DUR / BEKLE / KOPUK / konum yok: komut sifir kalir (Nav2'yi bastirir, joystick gecer)
+            self.p_cmd.publish(komut)
+        elif simdi < self.stop_bitis:
+            self.p_cmd.publish(komut)
         self.p_pilot.publish(String(data=json.dumps({
             "izin": self.izin,
             "karar": karar,
