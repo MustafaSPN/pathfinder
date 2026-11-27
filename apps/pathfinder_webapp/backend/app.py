@@ -29,6 +29,44 @@ from std_msgs.msg import Bool, String
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
 
 app = FastAPI()
+
+
+class LanOnlyMiddleware:
+    """Yalnizca yerel ag (ozel/loopback IP) istemcilerine izin verir; HTTP ve WebSocket.
+
+    Modemde port yonlendirme/DMZ acik kalsa bile internetten gelen istekler 403 / kapali soket alir.
+    """
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    @staticmethod
+    def _allowed(scope) -> bool:
+        import ipaddress
+        client = scope.get("client")
+        if not client:
+            return False
+        try:
+            ip = ipaddress.ip_address(client[0])
+        except ValueError:
+            return False
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        return ip.is_private or ip.is_loopback
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and not self._allowed(scope):
+            if scope["type"] == "http":
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [(b"content-type", b"text/plain")]})
+                await send({"type": "http.response.body", "body": b"forbidden"})
+            else:
+                await send({"type": "websocket.close", "code": 1008})
+            return
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(LanOnlyMiddleware)
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 
