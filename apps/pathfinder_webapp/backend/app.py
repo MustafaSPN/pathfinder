@@ -19,7 +19,7 @@ import time
 
 from robot_localization.srv import FromLL, ToLL
 from geographic_msgs.msg import GeoPoint
-from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image
+from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image,CameraInfo
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses, FollowPath
@@ -165,6 +165,9 @@ class WebBridgeNode(Node):
                              history=HistoryPolicy.KEEP_LAST)
         self.create_subscription(Image, '/oak/rgb/image_raw',
                                  lambda m: self._cam.__setitem__('rgb', (m, time.time())), cam_qos)
+        self._oak_k = None  # depth intrinsics (fx, fy, cx, cy)
+        self.create_subscription(CameraInfo, '/oak/stereo/camera_info',
+                                 lambda m: setattr(self, '_oak_k', (m.k[0], m.k[4], m.k[2], m.k[5])), cam_qos)
         self.create_subscription(Image, '/oak/stereo/image_raw',
                                  lambda m: self._cam.__setitem__('depth', (m, time.time())), cam_qos)
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
@@ -205,7 +208,9 @@ class WebBridgeNode(Node):
         self.get_logger().info(f"cmd_vel topic: {self.cmd_vel_topic}")
 
     def _on_gps(self, msg: NavSatFix):
-        # Optional: ignore invalid fix (status < 0)
+        # No fix (indoors) arrives as 0,0: keep the last valid position
+        if msg.status.status < 0 or (abs(msg.latitude) < 1e-6 and abs(msg.longitude) < 1e-6):
+            return
         self._lat = float(msg.latitude)
         self._lon = float(msg.longitude)
 
@@ -279,6 +284,38 @@ class WebBridgeNode(Node):
                 self._trace.append({"lat": self._lat, "lon": self._lon})
                 if len(self._trace) > self._trace_max:
                     self._trace = self._trace[-self._trace_max:]
+    def oak_scan(self) -> Optional[List[float]]:
+        """Pseudo-lidar from OAK depth: nearest obstacle per 1-degree bin.
+        Same bin convention as _on_lidar (x forward, y left, CCW)."""
+        item = self._cam.get('depth')
+        if not item or self._oak_k is None or time.time() - item[1] > 2.0:
+            return None
+        if item[1] == getattr(self, '_oak_scan_src', None):
+            return self._oak_scan_cache
+        msg = item[0]
+        h, w = msg.height, msg.width
+        d = np.frombuffer(bytes(msg.data), dtype=np.uint8).reshape(h, msg.step).view(np.uint16)[:, :w]
+        step = 4
+        d = d[::step, ::step].astype(np.float32) / 1000.0  # m
+        fx, fy, cx, cy = self._oak_k
+        v, u = np.mgrid[0:h:step, 0:w:step]
+        valid = (d > 0.2) & (d < 8.0)
+        z = d[valid]                                  # optical: z forward
+        x = (u[valid] - cx) * z / fx                  # right
+        y = (v[valid] - cy) * z / fy                  # down
+        fwd, left, up = z, -x, -y
+        m = (up >= self._lidar_z_min) & (up <= self._lidar_z_max)
+        fwd, left = fwd[m], left[m]
+        r = np.hypot(fwd, left)
+        nb = self._lidar_bins
+        idx = ((np.arctan2(left, fwd) + np.pi) / (2.0 * np.pi) * nb).astype(np.int32) % nb
+        scan = np.full(nb, np.inf, dtype=np.float32)
+        np.minimum.at(scan, idx, r)
+        scan[~np.isfinite(scan)] = 0.0
+        self._oak_scan_src = item[1]
+        self._oak_scan_cache = [round(float(v), 2) for v in scan]
+        return self._oak_scan_cache
+
     def lidar_client_add(self):
         self._lidar_clients += 1
         if self._lidar_sub is None:
@@ -898,8 +935,15 @@ async def ws_lidar_endpoint(ws: WebSocket):
         while True:
             await asyncio.sleep(0.2)  # 5 Hz
             age = (time.time() - ros_node._lidar_ts) if ros_node._lidar_ts else None
+            ranges, source = ros_node._lidar_scan, "lidar"
+            if age is None or age > 2.0:
+                oak = ros_node.oak_scan()
+                if oak is not None:
+                    ranges, source = oak, "oak"
+                    age = time.time() - ros_node._cam['depth'][1]
             await ws.send_json({
-                "ranges": ros_node._lidar_scan,
+                "source": source,
+                "ranges": ranges,
                 "bins": ros_node._lidar_bins,
                 "min_range": ros_node._lidar_min_range,
                 "max_range": ros_node._lidar_max_range,

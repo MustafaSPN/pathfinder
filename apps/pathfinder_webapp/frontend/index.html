@@ -956,6 +956,7 @@
       border-color: rgba(96, 165, 250, 0.45);
     }
 
+    .leaflet-top.leaflet-left { top: 60px; }
     /* Leaflet tweaks for dark UI (tiles remain default OSM) */
     .leaflet-control-attribution,
     .leaflet-control-zoom a {
@@ -2060,7 +2061,7 @@ Example:
           for (let i = 0; i < nb; i++) {
             const r = scan[i];
             if (!r || r > viewRange) continue;
-            const th = -Math.PI + (i + 0.5) * 2 * Math.PI / nb + ROT_OFFSET;
+            const th = -Math.PI + (i + 0.5) * 2 * Math.PI / nb + (scanMeta.source === "oak" ? 0 : ROT_OFFSET);
             const xr = r * Math.cos(th);   // ileri
             const yr = r * Math.sin(th);   // sol
             const px = cx - yr * scale;
@@ -2125,7 +2126,7 @@ Example:
             }
             if (msg.age_s == null) setLidarStatus("warn", "topic bekleniyor…");
             else if (msg.age_s > 2) setLidarStatus("bad", `stale (${msg.age_s}s)`);
-            else setLidarStatus("ok", "streaming");
+            else setLidarStatus("ok", msg.source === "oak" ? "OAK derinlik" : "streaming");
             draw();
           } catch { }
         };
