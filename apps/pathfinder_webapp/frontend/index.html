@@ -1093,6 +1093,13 @@
         </div>
 
         <!-- Telefon kokpiti: kamera ile otonom surus -->
+        <div class="card" id="camCard">
+          <div class="card-h"><span>📷 OAK Camera</span>
+            <span><button id="camRgbBtn" type="button">RGB</button> <button id="camDepthBtn" type="button">Depth</button></span></div>
+          <div class="card-b">
+            <img id="camImg" alt="camera" style="width:100%;border-radius:6px;background:#000;min-height:120px;display:block">
+          </div>
+        </div>
         <div class="card" id="telCard">
           <div class="card-h"><span>📱 Phone Pilot</span><span class="mono" id="telBaglanti">bağlı değil</span></div>
           <div class="card-b">
@@ -2187,6 +2194,13 @@ Example:
 
     log("I", "UI loaded.");
     connectWS();
+    (function(){
+      const img=document.getElementById("camImg");
+      const show=k=>{img.src="/api/camera/"+k+".mjpg?t="+Date.now();};
+      document.getElementById("camRgbBtn").onclick=()=>show("rgb");
+      document.getElementById("camDepthBtn").onclick=()=>show("depth");
+      show("rgb");
+    })();
   </script>
 </body>
 

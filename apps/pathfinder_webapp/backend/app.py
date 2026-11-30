@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 from fastapi import FastAPI, WebSocket
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 # ROS 2
@@ -19,7 +19,7 @@ import time
 
 from robot_localization.srv import FromLL, ToLL
 from geographic_msgs.msg import GeoPoint
-from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2
+from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses, FollowPath
@@ -158,6 +158,15 @@ class WebBridgeNode(Node):
         self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
         self.create_subscription(Imu, self.heading_topic, self._on_heading, 10)  # just to keep the topic alive
         self.create_subscription(NavPath, '/plan', self._on_plan, 10)
+
+        # OAK camera: keep the latest frame, JPEG-encode on demand for the web
+        self._cam: Dict[str, Any] = {}
+        cam_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
+                             history=HistoryPolicy.KEEP_LAST)
+        self.create_subscription(Image, '/oak/rgb/image_raw',
+                                 lambda m: self._cam.__setitem__('rgb', (m, time.time())), cam_qos)
+        self.create_subscription(Image, '/oak/stereo/image_raw',
+                                 lambda m: self._cam.__setitem__('depth', (m, time.time())), cam_qos)
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
 
@@ -806,6 +815,56 @@ async def on_shutdown():
     if ros_node:
         ros_node.destroy_node()
     rclpy.shutdown()
+
+
+def _image_to_jpeg(msg) -> Optional[bytes]:
+    import cv2
+    h, w, enc = msg.height, msg.width, msg.encoding
+    buf = np.frombuffer(bytes(msg.data), dtype=np.uint8)
+    if enc in ("bgr8", "rgb8"):
+        img = buf.reshape(h, msg.step)[:, :w * 3].reshape(h, w, 3)
+        if enc == "rgb8":
+            img = img[:, :, ::-1]
+    elif enc in ("mono8", "8UC1"):
+        img = buf.reshape(h, msg.step)[:, :w]
+    elif enc in ("16UC1", "mono16"):
+        d = buf.reshape(h, msg.step).view(np.uint16)[:, :w]
+        dmm = np.clip(d, 0, 5000).astype(np.float32)  # 0-5 m
+        img8 = (255 - dmm * 255.0 / 5000.0).astype(np.uint8)
+        img8[d == 0] = 0
+        img = cv2.applyColorMap(img8, cv2.COLORMAP_JET)
+        img[d == 0] = 0
+    elif enc in ("yuv422", "yuv422_yuy2"):
+        img = cv2.cvtColor(buf.reshape(h, w, 2), cv2.COLOR_YUV2BGR_YUY2)
+    else:
+        return None
+    ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+    return jpg.tobytes() if ok else None
+
+
+@app.get("/api/camera/{kind}.mjpg")
+async def camera_mjpeg(kind: str):
+    if kind not in ("rgb", "depth"):
+        return {"error": "kind must be rgb or depth"}
+
+    async def gen():
+        last = None
+        while True:
+            item = ros_node._cam.get(kind) if ros_node else None
+            if item and item[1] != last:
+                last = item[1]
+                jpg = await asyncio.get_event_loop().run_in_executor(None, _image_to_jpeg, item[0])
+                if jpg:
+                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+            await asyncio.sleep(0.1)  # max 10 fps
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.get("/api/camera/status")
+async def camera_status():
+    now = time.time()
+    return {k: round(now - v[1], 1) for k, v in (ros_node._cam.items() if ros_node else [])}
 
 
 @app.websocket("/ws")
