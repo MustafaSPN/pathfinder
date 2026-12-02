@@ -1,30 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="tr">
 
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Pathfinder Mission Console</title>
+  <title>Pathfinder Operatör Paneli</title>
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
   <style>
     :root {
-      --bg: #0b0f14;
-      --panel: #0f1620;
-      --card: #111a25;
-      --border: #1f2a38;
+      --bg: #0a0d12;
+      --panel: #0f141b;
+      --card: #121821;
+      --border: #222c39;
       --text: #e6edf3;
-      --muted: #9aa7b2;
+      --muted: #8b98a5;
       --good: #22c55e;
       --warn: #f59e0b;
       --bad: #ef4444;
       --accent: #60a5fa;
       --accent2: #7c3aed;
       --shadow: 0 10px 35px rgba(0, 0, 0, .45);
-      --radius: 16px;
-      --radius2: 12px;
+      --radius: 10px;
+      --radius2: 8px;
     }
 
     * {
@@ -38,11 +38,10 @@
 
     body {
       margin: 0;
-      background: radial-gradient(1200px 800px at 15% 10%, rgba(124, 58, 237, 0.18), transparent 50%),
-        radial-gradient(1000px 700px at 90% 0%, rgba(96, 165, 250, 0.18), transparent 55%),
-        var(--bg);
+      background: var(--bg);
       color: var(--text);
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      font-family: "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
       overflow: hidden;
     }
 
@@ -97,8 +96,8 @@
       width: 34px;
       height: 34px;
       border-radius: 10px;
-      background: linear-gradient(135deg, var(--accent), var(--accent2));
-      box-shadow: 0 12px 24px rgba(96, 165, 250, .18);
+      background: var(--accent);
+      color: #0a0d12;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -171,6 +170,23 @@
     .mod-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12.5px; }
     .mod-row select { flex: 1; }
 
+    /* --- STOP durumu (2026-12-02) --- */
+    .stop-banner { display: none; margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+      border: 1px solid rgba(239,68,68,.7); background: rgba(239,68,68,.14); }
+    .stop-banner b { color: #fca5a5; letter-spacing: .5px; }
+    .stop-banner .hint { margin-top: 4px; }
+    .stop-banner .btn-resume { margin-top: 8px; }
+    .saha-card.stopped { border-color: rgba(239,68,68,.8); }
+    .saha-card.stopped .stop-banner { display: block; }
+    .durum-pill { font: 700 11px ui-monospace, Menlo, monospace; padding: 3px 8px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--text); text-transform: none; letter-spacing: 0; }
+    .durum-pill.ok { border-color: rgba(34,197,94,.6); color: #86efac; }
+    .durum-pill.warn { border-color: rgba(245,158,11,.6); color: #fcd34d; }
+    .durum-pill.bad { border-color: rgba(239,68,68,.7); color: #fca5a5; }
+    .gorev-ozet.aktif { color: var(--text); }
+    .gorev-ozet.bitti-ok { color: #86efac; }
+    .gorev-ozet.bitti-bad { color: #fca5a5; }
+
     .side-body {
       padding: 14px;
       display: flex;
@@ -182,10 +198,9 @@
     }
 
     .card {
-      background: rgba(17, 26, 37, 0.7);
+      background: var(--card);
       border: 1px solid var(--border);
       border-radius: var(--radius2);
-      box-shadow: 0 10px 25px rgba(0, 0, 0, .25);
       overflow: hidden;
     }
 
@@ -197,8 +212,10 @@
       border-bottom: 1px solid var(--border);
       background: rgba(15, 24, 34, 0.7);
       color: var(--muted);
-      font-size: 12px;
-      letter-spacing: .2px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .6px;
       user-select: none;
     }
 
@@ -324,11 +341,10 @@
     .btn-stop {
       border: none;
       background: linear-gradient(135deg, rgba(239, 68, 68, 0.95), rgba(185, 28, 28, 0.95));
-      height: 64px;
-      font-size: 20px;
-      font-weight: 900;
-      letter-spacing: .8px;
-      box-shadow: 0 18px 40px rgba(239, 68, 68, 0.18);
+      height: 58px;
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: 1.5px;
       width: 100%;
     }
 
@@ -340,11 +356,10 @@
     .btn-resume {
       border: none;
       background: linear-gradient(135deg, rgba(34, 197, 94, 0.95), rgba(16, 185, 129, 0.95));
-      height: 64px;
-      font-size: 18px;
-      font-weight: 800;
-      letter-spacing: .6px;
-      box-shadow: 0 18px 40px rgba(34, 197, 94, 0.18);
+      height: 44px;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .4px;
       width: 100%;
       color: white;
     }
@@ -1034,14 +1049,14 @@
           <div class="brand">
             <div class="brand-badge">P</div>
             <div style="min-width:0;">
-              <h1>Pathfinder Mission Console</h1>
-              <div class="sub">ROS 2 + Nav2 Web Operator Panel</div>
+              <h1>Pathfinder Operatör Paneli</h1>
+              <div class="sub">ROS 2 · Nav2 · OAK-D Pro</div>
             </div>
           </div>
 
           <div class="conn-pill" id="connPill" title="WebSocket status">
             <span class="dot" id="connDot"></span>
-            <span id="connText">Connecting…</span>
+            <span id="connText">Bağlanıyor…</span>
           </div>
         </div>
       </div>
@@ -1050,11 +1065,16 @@
         <!-- Emergency Stop -->
         <div class="card saha-card">
           <div class="card-h">
-            <span>Emergency Control</span>
-            <span class="mono" id="missionStateMini">STATE: -</span>
+            <span>Acil Durdurma</span>
+            <span class="durum-pill" id="missionStateMini">-</span>
           </div>
           <div class="card-b">
-            <button class="btn-stop" id="stopBtn">🛑 STOP</button>
+            <button class="btn-stop" id="stopBtn" title="Tüm hareketi durdurur ve aktif görevi iptal eder">STOP</button>
+            <div class="stop-banner" id="stopBanner">
+              <b>STOP AKTİF</b>
+              <div class="hint">Motorlara sürekli sıfır hız gidiyor, görev iptal edildi. Devam etmek görevi yeniden başlatmaz.</div>
+              <button class="btn-resume" id="resumeBtn">STOP'u kaldır</button>
+            </div>
             <div class="chips" id="sahaChips">
               <span class="chip" id="chSurucu">Sürücü <b>-</b></span>
               <span class="chip" id="chCarp">Çarpışma <b>-</b></span>
@@ -1073,21 +1093,21 @@
         <!-- Telemetry -->
         <div class="card">
           <div class="card-h">
-            <span>Live Telemetry</span>
-            <span class="mono" id="telemetryAge">age: -</span>
+            <span>Telemetri</span>
+            <span class="mono" id="telemetryAge">-</span>
           </div>
           <div class="card-b">
             <div class="grid2">
               <div class="metric">
-                <div class="k">Latitude</div>
+                <div class="k">Enlem</div>
                 <div class="v"><span id="lat">-</span></div>
               </div>
               <div class="metric">
-                <div class="k">Longitude</div>
+                <div class="k">Boylam</div>
                 <div class="v"><span id="lon">-</span></div>
               </div>
               <div class="metric">
-                <div class="k">vx</div>
+                <div class="k">Hız</div>
                 <div class="v"><span id="vx">-</span><span class="u">m/s</span></div>
               </div>
               <div class="metric">
@@ -1097,12 +1117,12 @@
             </div>
 
             <div class="btn-row" style="margin-top:10px; align-items: center;">
-              <button class="btn-primary" id="centerBtn" style="flex:1;">Center</button>
-              <button class="btn-ghost" id="clearTraceBtn" style="flex:1;">Clear</button>
+              <button class="btn-primary" id="centerBtn" style="flex:1;">Ortala</button>
+              <button class="btn-ghost" id="clearTraceBtn" style="flex:1;" title="Haritadaki geçmiş sürüş izini siler">İzi sil</button>
 
               <label class="check-btn-wrapper" title="Kamera sürekli robotu ortalar">
                 <input type="checkbox" id="autoCenterCheck" checked> <span class="custom-box"></span>
-                <span class="check-label">Auto Follow</span>
+                <span class="check-label">Takip et</span>
               </label>
             </div>
           </div>
@@ -1110,25 +1130,25 @@
 
         <!-- Mode Toggle -->
         <div class="card">
-          <div class="card-h"><span>Control Mode</span></div>
+          <div class="card-h"><span>Kontrol Modu</span></div>
           <div class="card-b">
             <div class="mode-toggle">
-              <button class="mode-btn active" id="btnAutonom" onclick="setControlMode('autonom')">🤖 Autonomous</button>
-              <button class="mode-btn" id="btnManual" onclick="setControlMode('manual')">🎮 Manual</button>
+              <button class="mode-btn active" id="btnAutonom" onclick="setControlMode('autonom')">Otonom</button>
+              <button class="mode-btn" id="btnManual" onclick="setControlMode('manual')">Manuel</button>
             </div>
           </div>
         </div>
 
         <!-- Telefon kokpiti: kamera ile otonom surus -->
         <div class="card" id="camCard">
-          <div class="card-h"><span>📷 OAK Camera</span>
-            <span><button id="camRgbBtn" type="button">RGB</button> <button id="camDepthBtn" type="button">Depth</button></span></div>
+          <div class="card-h"><span>OAK Kamera</span>
+            <span><button id="camRgbBtn" type="button">RGB</button> <button id="camDepthBtn" type="button">Derinlik</button></span></div>
           <div class="card-b">
             <img id="camImg" alt="camera" style="width:100%;border-radius:6px;background:#000;min-height:120px;display:block">
           </div>
         </div>
         <div class="card" id="telCard">
-          <div class="card-h"><span>📱 Phone Pilot</span><span class="mono" id="telBaglanti">bağlı değil</span></div>
+          <div class="card-h"><span>Telefon Pilotu</span><span class="mono" id="telBaglanti">bağlı değil</span></div>
           <div class="card-b">
             <div class="tel-karar"><span class="nokta" id="telNokta"></span><span id="telKarar">—</span></div>
             <div class="tel-neden" id="telNeden">Pi'de telefon_pilot çalışmıyor.</div>
@@ -1146,15 +1166,15 @@
         <!-- Waypoints (collapsible, scrollable body) — shown in Autonom mode -->
         <div class="card collapsible" id="wpCard">
           <div class="card-h" id="wpHeader">
-            <span>Waypoints</span>
+            <span>Görev</span>
             <span style="display:flex; align-items:center; gap:10px;">
               <span class="mono" id="wpCount">0</span>
               <span class="chev">▾</span>
             </span>
           </div>
           <div class="card-b scroll" id="wpBody">
-            <textarea id="wps" placeholder="Enter one waypoint per line as: lat,lon
-Example:
+            <textarea id="wps" placeholder="Her satıra bir nokta: enlem,boylam
+Örnek:
 41.0123000,28.9784000
 41.0130000,28.9790000"></textarea>
 
@@ -1175,47 +1195,51 @@ Example:
             </div>
             <div class="gorev-ozet" id="gorevOzet">görev yok</div>
             <div class="btn-row" style="margin-top:10px;">
-              <button class="btn-primary" id="sendBtn">Send Mission</button>
-              <button id="cancelBtn">Cancel Mission</button>
+              <button class="btn-primary" id="sendBtn">Görevi gönder</button>
+              <button id="cancelBtn">Görevi iptal et</button>
             </div>
+            <label class="check-btn-wrapper" style="margin-top:10px;" title="Yeni görev gönderilirken önceki sürüş izi haritadan silinir">
+              <input type="checkbox" id="izTemizleCheck" checked> <span class="custom-box"></span>
+              <span class="check-label">Yeni görevde eski izi sil</span>
+            </label>
 
             <div class="hint" style="margin-top:10px;">
-              Tip: click on the map to append a waypoint. Drag items to reorder.
+              Haritaya tıklayarak nokta ekleyin, sürükleyerek sıralayın.
             </div>
           </div>
         </div>
 
         <!-- Manual Control Card — shown in Manual mode -->
         <div class="card" id="manualCard" style="display:none;">
-          <div class="card-h"><span>Manual Control</span><span class="mono" id="joyOutput">lin: 0 · ang: 0</span></div>
+          <div class="card-h"><span>Manuel Sürüş</span><span class="mono" id="joyOutput">lin: 0 · ang: 0</span></div>
           <div class="card-b">
             <div class="joy-wrap">
               <div class="speed-inputs">
                 <div class="speed-field">
-                  <label>Linear Speed (m/s)</label>
+                  <label>Doğrusal hız (m/s)</label>
                   <input type="number" id="inputLinSpeed" value="0.5" min="0" max="2" step="0.1" title="Joystick azami hızı (en fazla 2.0 m/s). Kalkış ve duruş yumuşatılır.">
                 </div>
                 <div class="speed-field">
-                  <label>Angular Speed (°/s)</label>
+                  <label>Dönüş hızı (°/s)</label>
                   <input type="number" id="inputAngSpeed" value="30" min="0" max="180" step="1">
                 </div>
               </div>
               <div class="joy-base" id="joyBase">
                 <div class="joy-crosshair"></div>
                 <div class="joy-labels">
-                  <span class="jl-fwd">FWD</span>
-                  <span class="jl-bck">BWD</span>
-                  <span class="jl-lft">L</span>
-                  <span class="jl-rgt">R</span>
+                  <span class="jl-fwd">İLERİ</span>
+                  <span class="jl-bck">GERİ</span>
+                  <span class="jl-lft">SOL</span>
+                  <span class="jl-rgt">SAĞ</span>
                 </div>
                 <div class="joy-knob" id="joyKnob"></div>
               </div>
-              <div class="hint" style="text-align:center;">Drag the knob to drive. Release to stop.</div>
+              <div class="hint" style="text-align:center;">Sürmek için topu sürükleyin, bırakınca durur.</div>
               <div class="keys" title="Klavye: W/A/S/D veya ok tuşları · Shift = yarım hız · Boşluk = dur">
                 <span class="bos"></span><span class="key" data-k="w">W</span><span class="bos"></span>
                 <span class="key" data-k="a">A</span><span class="key" data-k="s">S</span><span class="key" data-k="d">D</span>
               </div>
-              <div class="hint" style="text-align:center;">Keyboard: W/A/S/D or arrows · Shift = half speed · Space = stop</div>
+              <div class="hint" style="text-align:center;">Klavye: W/A/S/D veya oklar · Shift = yarım hız · Boşluk = dur</div>
             </div>
           </div>
         </div>
@@ -1223,11 +1247,11 @@ Example:
         <!-- Logs (collapsible, default collapsed) -->
         <div class="card collapsible" id="logCard">
           <div class="card-h" id="logHeader">
-            <span>Logs</span>
+            <span>Olay Günlüğü</span>
             <span style="display:flex; align-items:center; gap:10px;">
               <div class="btn-row" style="gap:8px;">
-                <button class="btn-ghost" id="copyLogsBtn" style="padding:8px 10px; font-size:12px;">Copy</button>
-                <button class="btn-ghost" id="clearLogsBtn" style="padding:8px 10px; font-size:12px;">Clear</button>
+                <button class="btn-ghost" id="copyLogsBtn" style="padding:8px 10px; font-size:12px;">Kopyala</button>
+                <button class="btn-ghost" id="clearLogsBtn" style="padding:8px 10px; font-size:12px;">Temizle</button>
               </div>
               <span class="chev">▾</span>
             </span>
@@ -1242,20 +1266,20 @@ Example:
     <!-- Map -->
     <main class="map-wrap">
       <div class="view-tabs">
-        <button class="view-tab active" id="tabMapBtn">🗺 Map</button>
-        <button class="view-tab" id="tabLidarBtn">📡 Lidar</button>
+        <button class="view-tab active" id="tabMapBtn">Harita</button>
+        <button class="view-tab" id="tabLidarBtn">Lidar</button>
       </div>
 
       <div id="map"></div>
       <div class="map-overlay">
         <div class="overlay-pill">
           <span class="dot" id="mapDot"></span>
-          <span><b id="mapConn">Link</b> <span id="mapConnText">connecting…</span></span>
+          <span><b id="mapConn">Bağlantı</b> <span id="mapConnText">bağlanıyor…</span></span>
         </div>
         <div class="overlay-pill">
-          <span>Heading</span>
+          <span>Yön</span>
           <b id="yaw">-</b>
-          <span class="mono">deg</span>
+          <span class="mono">°</span>
         </div>
       </div>
 
@@ -1265,10 +1289,10 @@ Example:
         <div class="lidar-overlay">
           <div class="overlay-pill">
             <span class="dot" id="lidarDot"></span>
-            <span><b>Lidar</b> <span id="lidarStatus">connecting…</span></span>
+            <span><b>Lidar</b> <span id="lidarStatus">bağlanıyor…</span></span>
           </div>
           <div class="overlay-pill">
-            <span>Range</span>
+            <span>Menzil</span>
             <b id="lidarRangeLabel">20</b>
             <span class="mono">m</span>
           </div>
@@ -1320,12 +1344,12 @@ Example:
 
       if (state === "ok") {
         dot.classList.add("ok"); mapDot.classList.add("ok");
-        mapConn.textContent = "Online";
+        mapConn.textContent = "Çevrimiçi";
       } else if (state === "bad") {
         dot.classList.add("bad"); mapDot.classList.add("bad");
-        mapConn.textContent = "Offline";
+        mapConn.textContent = "Çevrimdışı";
       } else {
-        mapConn.textContent = "Link";
+        mapConn.textContent = "Bağlantı";
       }
     }
 
@@ -1517,7 +1541,7 @@ Example:
 
         const del = document.createElement("button");
         del.className = "wp-del";
-        del.textContent = "Delete";
+        del.textContent = "Sil";
         del.onclick = (e) => {
           e.stopPropagation();
           const cur = parseWaypoints($("wps").value);
@@ -1525,7 +1549,7 @@ Example:
           setTextareaFromWaypoints(cur);
           renderWaypointsOnMap();
           renderWaypointList();
-          log("W", `Deleted waypoint #${idx}.`);
+          log("W", `Nokta #${idx} silindi.`);
         };
 
         item.appendChild(handle);
@@ -1576,7 +1600,7 @@ Example:
           setTextareaFromWaypoints(arr);
           renderWaypointsOnMap();
           renderWaypointList();
-          log("I", `Reordered waypoints: moved #${fromIndex} → #${toIndex}.`);
+          log("I", `Nokta sırası değişti: #${fromIndex} → #${toIndex}.`);
 
           dragFromIndex = null;
         });
@@ -1601,7 +1625,7 @@ Example:
         requestAnimationFrame(() => { wpListEl.scrollTop = wpListEl.scrollHeight; });
       }
 
-      log("I", `Added waypoint: ${line}`);
+      log("I", `Nokta eklendi: ${line}`);
     });
     // Opsiyonel: Kullanıcı haritayı eliyle kaydırırsa takibi bırak
     map.on('dragstart', () => {
@@ -1659,22 +1683,7 @@ Example:
       telefonGuncelle(msg.telefon ?? null);
       try { sahaGuncelle(msg); } catch (e) { console.warn(e); }
 
-      const st = msg.mission_state ?? "-";
-      $("missionStateMini").textContent = `STATE: ${st}`;
-
-      // Update Stop/Resume button text and style to reflect stopped state
-      try {
-        const stopBtn = $("stopBtn");
-        if (st === "STOPPED") {
-          stopBtn.textContent = "▶ Resume";
-          stopBtn.classList.remove("btn-stop");
-          stopBtn.classList.add("btn-resume");
-        } else {
-          stopBtn.textContent = "🛑 STOP";
-          stopBtn.classList.remove("btn-resume");
-          stopBtn.classList.add("btn-stop");
-        }
-      } catch (e) { }
+      durumGoster(msg);
 
       // Trace handling: backend tam izi tutar (mesafe filtreli).
       // Kirpma YOK - iz sadece Clear butonu ile silinir.
@@ -1685,10 +1694,8 @@ Example:
       }
       traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
 
-      // Update Nav2 Path
-      if (Array.isArray(msg.path)) {
-        navPathLine.setLatLngs(msg.path.map(p => [p.lat, p.lon]));
-      }
+      // Nav2 rotasi: backend gorev bitince/iptalde/STOP'ta bosaltir
+      navPathLine.setLatLngs(Array.isArray(msg.path) ? msg.path.map(p => [p.lat, p.lon]) : []);
 
       // --- YENİ EKLENEN KISIM: AUTO FOLLOW MANTIĞI ---
       const autoCb = $("autoCenterCheck");
@@ -1701,10 +1708,54 @@ Example:
     }
 
 
+
+    // ---------------------------
+    // Durum: STOP ve gorev (backend 'stopped' bayragi tek dogru kaynak)
+    // ---------------------------
+    const DURUM_AD = {
+      IDLE: ["Hazır", ""], STOPPED: ["STOP", "bad"], MISSION_STARTED: ["Görevde", "ok"],
+      MISSION_TAMAMLANDI: ["Tamamlandı", "ok"], MISSION_IPTAL: ["İptal edildi", "warn"],
+      MISSION_CANCELLED: ["İptal edildi", "warn"], "CANCELLING...": ["İptal ediliyor", "warn"],
+      MISSION_BASARISIZ: ["Başarısız", "bad"], MISSION_REJECTED: ["Reddedildi", "bad"],
+    };
+    const SONUC_AD = { TAMAMLANDI: "tamamlandı", IPTAL: "iptal edildi", BASARISIZ: "başarısız", STOP_IPTAL: "STOP ile iptal" };
+    let sonStopped = null;
+    function durumGoster(msg) {
+      const st = msg.mission_state ?? "-";
+      const [ad, cls] = DURUM_AD[st] || [st, ""];
+      const pill = $("missionStateMini");
+      pill.textContent = ad;
+      pill.className = "durum-pill" + (cls ? " " + cls : "");
+      const stopped = msg.stopped === true;
+      if (stopped !== sonStopped) {
+        $("stopBtn").closest(".saha-card").classList.toggle("stopped", stopped);
+        $("stopBtn").textContent = stopped ? "STOP AKTİF" : "STOP";
+        sonStopped = stopped;
+      }
+      const gv = msg.gorev || {};
+      const oz = $("gorevOzet");
+      oz.classList.remove("aktif", "bitti-ok", "bitti-bad");
+      if (!gv.n) { oz.textContent = "görev yok"; return; }
+      const modAd = gv.mod === "DUZ" ? "düz çizgi" : "planlayıcı";
+      if (msg.gorev_aktif) {
+        const parts = [`Görevde (${modAd})`];
+        if (gv.kalan_nokta != null) parts.push(`nokta ${gv.n - gv.kalan_nokta}/${gv.n}`);
+        if (gv.kalan_m != null) parts.push(`kalan ${gv.kalan_m} m`);
+        if (gv.kurtarma) parts.push(`kurtarma ${gv.kurtarma}`);
+        oz.textContent = parts.join(" · ");
+        oz.classList.add("aktif");
+      } else if (gv.sonuc) {
+        oz.textContent = `Son görev (${modAd}, ${gv.n} nokta): ${SONUC_AD[gv.sonuc] || gv.sonuc}`;
+        oz.classList.add(gv.sonuc === "TAMAMLANDI" ? "bitti-ok" : "bitti-bad");
+      } else {
+        oz.textContent = "görev gönderiliyor…";
+      }
+    }
+
     function updateTelemetryAge() {
-      if (!lastTelemetryMs) { $("telemetryAge").textContent = "age: -"; return; }
+      if (!lastTelemetryMs) { $("telemetryAge").textContent = "-"; return; }
       const age = (Date.now() - lastTelemetryMs) / 1000;
-      $("telemetryAge").textContent = `age: ${age.toFixed(1)}s`;
+      $("telemetryAge").textContent = age < 1 ? "canlı" : `${age.toFixed(1)} s gecikme`;
     }
     setInterval(updateTelemetryAge, 250);
 
@@ -1713,17 +1764,24 @@ Example:
     // ---------------------------
     $("centerBtn").onclick = () => {
       map.setView([robot.lat, robot.lon], Math.max(map.getZoom(), 17));
-      log("I", "Centered map on robot.");
+      log("I", "Harita robota ortalandı.");
     };
 
+    async function iziSil() {
+      trace = [];
+      traceLine.setLatLngs([]);
+      await postJSON("/api/clear_trace", {});
+    }
+    async function eskiIziSil() {
+      if (!$("izTemizleCheck").checked) return;
+      try { await iziSil(); } catch (e) { log("W", `İz silinemedi: ${e.message}`); }
+    }
     $("clearTraceBtn").onclick = async () => {
       try {
-        trace = [];
-        traceLine.setLatLngs([]);
-        await postJSON("/api/clear_trace", {});
-        log("W", "Cleared trace on backend.");
+        await iziSil();
+        log("I", "Sürüş izi silindi.");
       } catch (e) {
-        log("E", `Failed to clear trace: ${e.message}`);
+        log("E", `İz silinemedi: ${e.message}`);
       }
     };
 
@@ -1786,21 +1844,14 @@ Example:
         $("kayitText").textContent = `kapalı · boş ${s.disk_bos_gb ?? "-"} GB`;
       }
 
-      const gv = msg.gorev || {};
-      if (gv.n) {
-        const parts = [`mod ${gv.mod}`];
-        if (gv.kalan_nokta != null) parts.push(`kalan nokta ${gv.kalan_nokta}/${gv.n}`);
-        if (gv.kalan_m != null) parts.push(`kalan ${gv.kalan_m} m`);
-        if (gv.kurtarma) parts.push(`kurtarma ${gv.kurtarma}`);
-        if (gv.sonuc) parts.push(`SONUÇ: ${gv.sonuc}`);
-        $("gorevOzet").textContent = parts.join(" · ");
-      }
       engelCiz(msg.engel);
     }
     $("icBtn").onclick = async () => {
       const ileri = parseFloat($("icIleri").value) || 0, sol = parseFloat($("icSol").value) || 0;
-      if (!confirm(`Robot ${ileri} m ileri, ${sol} m sola otonom gidecek (${$("gorevMod").value}). Joystick hazır mı?`)) return;
+      if (sonStopped) return alert("STOP aktif. Önce STOP'u kaldırın.");
+      if (!confirm(`Robot ${ileri} m ileri, ${sol} m sola otonom gidecek (${$("gorevMod").selectedOptions[0].text}). Joystick hazır mı?`)) return;
       try {
+        await eskiIziSil();
         const r = await postJSON("/api/ic_hedef", { ileri, sol, mod: $("gorevMod").value });
         log(r.ok ? "I" : "E", r.ok ? `İç hedef gönderildi: ${ileri} m ileri, ${sol} m sol` : `İç hedef: ${r.error}`);
       } catch (e) { log("E", `İç hedef hatası: ${e.message}`); }
@@ -1816,64 +1867,61 @@ Example:
     $("sendBtn").onclick = async () => {
       try {
         const wps = parseWaypoints($("wps").value);
-        if (!wps.length) return alert("No waypoints.");
-        log("I", `Sending mission with ${wps.length} waypoint(s)…`);
+        if (!wps.length) return alert("Görev noktası yok.");
+        if (sonStopped) return alert("STOP aktif. Önce STOP'u kaldırın.");
+        if (!confirm(`${wps.length} noktalı görev başlatılsın mı? (${$("gorevMod").selectedOptions[0].text})`)) return;
+        await eskiIziSil();
+        log("I", `${wps.length} noktalı görev gönderiliyor…`);
         await postJSON("/api/mission", { waypoints: wps, mod: $("gorevMod").value });
-        log("I", "Mission sent successfully.");
+        log("I", "Görev gönderildi.");
       } catch (e) {
-        log("E", `Mission send failed: ${e.message}`);
-        alert("Mission send failed: " + e.message);
+        log("E", `Görev gönderilemedi: ${e.message}`);
+        alert("Görev gönderilemedi: " + e.message);
       }
     };
 
     $("cancelBtn").onclick = async () => {
       try {
-        log("W", "Sending cancel request…");
         await postJSON("/api/cancel", {});
-        log("I", "Cancel request sent.");
+        log("W", "Görev iptal isteği gönderildi.");
       } catch (e) {
-        log("E", `Cancel failed: ${e.message}`);
-        alert("Cancel failed: " + e.message);
+        log("E", `İptal başarısız: ${e.message}`);
+        alert("İptal başarısız: " + e.message);
       }
     };
 
     $("stopBtn").onclick = async () => {
       try {
-        // toggle stop/resume
-        log("S", "Stop/Resume pressed. Sending request…");
-        const res = await postJSON("/api/stop", {});
-        if (res && res.state === "stopped") {
-          log("S", "EMERGENCY STOP engaged (publishing zeros).");
-          $("stopBtn").textContent = "▶ Resume";
-          $("stopBtn").classList.remove("btn-stop");
-          $("stopBtn").classList.add("btn-resume");
-        } else if (res && res.state === "resumed") {
-          log("I", "Resumed from emergency stop.");
-          $("stopBtn").textContent = "🛑 STOP";
-          $("stopBtn").classList.remove("btn-resume");
-          $("stopBtn").classList.add("btn-stop");
-        } else {
-          log("I", "Stop toggle acknowledged.");
-        }
+        await postJSON("/api/stop", { islem: "stop" });
+        log("S", "STOP verildi: sıfır hız yayınlanıyor, aktif görev iptal edildi.");
       } catch (e) {
-        log("E", `STOP failed: ${e.message}`);
-        alert("STOP failed: " + e.message);
+        log("E", `STOP gönderilemedi: ${e.message}`);
+        alert("STOP gönderilemedi: " + e.message);
+      }
+    };
+    $("resumeBtn").onclick = async () => {
+      if (!confirm("STOP kaldırılsın mı? Robot kendiliğinden hareket etmez; yeni komut beklenir.")) return;
+      try {
+        await postJSON("/api/stop", { islem: "devam" });
+        log("I", "STOP kaldırıldı.");
+      } catch (e) {
+        log("E", `STOP kaldırılamadı: ${e.message}`);
       }
     };
 
     $("clearLogsBtn").onclick = () => {
       $("logs").innerHTML = "";
-      log("I", "Logs cleared.");
+      log("I", "Günlük temizlendi.");
     };
 
     $("copyLogsBtn").onclick = async () => {
       try {
         const text = Array.from($("logs").querySelectorAll(".log-line")).map(x => x.textContent).join("\n");
         await navigator.clipboard.writeText(text);
-        log("I", "Logs copied to clipboard.");
+        log("I", "Günlük panoya kopyalandı.");
       } catch (e) {
-        log("E", "Clipboard copy failed (browser permissions).");
-        alert("Copy failed: browser permissions.");
+        log("E", "Panoya kopyalanamadı (tarayıcı izni).");
+        alert("Kopyalanamadı: tarayıcı izni yok.");
       }
     };
 
@@ -1882,27 +1930,30 @@ Example:
     // ---------------------------
     let ws = null;
     let reconnectTimer = null;
+    let wsKopukLog = false;  // kopukken her saniye log basma
 
     function connectWS() {
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-      setConn("warn", "Connecting…");
+      setConn("warn", "Bağlanıyor…");
 
       const wsUrl = `ws://${location.host}/ws`;
       ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {
-        setConn("ok", "Connected");
-        log("I", `WebSocket connected (${wsUrl}).`);
+        wsKopukLog = false;
+        setConn("ok", "Bağlı");
+        log("I", `Sunucuya bağlanıldı (${wsUrl}).`);
       };
 
       ws.onclose = () => {
-        setConn("bad", "Disconnected");
-        log("W", "WebSocket disconnected. Reconnecting…");
+        setConn("bad", "Bağlantı yok");
+        if (!wsKopukLog) log("W", "Sunucu bağlantısı koptu, yeniden deneniyor…");
+        wsKopukLog = true;
         reconnectTimer = setTimeout(connectWS, 1000);
       };
 
       ws.onerror = () => {
-        setConn("bad", "Error");
+        setConn("bad", "Hata");
         // onclose will handle retry
       };
 
@@ -1926,7 +1977,7 @@ Example:
       $("manualCard").style.display = isManual ? '' : 'none';
       $("btnAutonom").classList.toggle('active', !isManual);
       $("btnManual").classList.toggle('active', isManual);
-      log('I', `Control mode → ${mode.toUpperCase()}`);
+      log('I', `Kontrol modu → ${isManual ? "MANUEL" : "OTONOM"}`);
     }
     // expose for inline onclick
     window.setControlMode = setControlMode;
@@ -2230,14 +2281,14 @@ Example:
 
       function connectLidarWS() {
         if (lidarReconnect) { clearTimeout(lidarReconnect); lidarReconnect = null; }
-        setLidarStatus("warn", "connecting…");
+        setLidarStatus("warn", "bağlanıyor…");
         lidarWs = new WebSocket(`ws://${location.host}/ws_lidar`);
 
-        lidarWs.onopen = () => setLidarStatus("ok", "streaming");
+        lidarWs.onopen = () => setLidarStatus("ok", "akış var");
         lidarWs.onclose = () => {
           lidarWs = null;
           if (active) {
-            setLidarStatus("bad", "disconnected");
+            setLidarStatus("bad", "bağlantı yok");
             lidarReconnect = setTimeout(connectLidarWS, 1000);
           }
         };
@@ -2252,8 +2303,8 @@ Example:
               zminSynced = true;
             }
             if (msg.age_s == null) setLidarStatus("warn", "topic bekleniyor…");
-            else if (msg.age_s > 2) setLidarStatus("bad", `stale (${msg.age_s}s)`);
-            else setLidarStatus("ok", msg.source === "oak" ? "OAK derinlik" : "streaming");
+            else if (msg.age_s > 2) setLidarStatus("bad", `eski veri (${msg.age_s} s)`);
+            else setLidarStatus("ok", msg.source === "oak" ? "OAK derinlik" : "akış var");
             draw();
           } catch { }
         };

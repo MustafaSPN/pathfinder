@@ -659,6 +659,8 @@ class WebBridgeNode(Node):
                 "age_s": round(gps_age, 3) if gps_age is not None else None,
             },
             "mission_state": self._mission_state,
+            "stopped": self._stopped,
+            "gorev_aktif": self._current_goal_handle is not None,
             "telefon": self._telefon_durum(),
             "trace": self._trace,  # tam iz; silme sadece Clear butonu ile
             "path": self._current_path_ll,
@@ -694,9 +696,16 @@ class WebBridgeNode(Node):
         for _ in range(5):
             self.cmd_pub.publish(msg)
         # set stopped flag so timer will continue publishing zeros
-        if not self._stopped:
-            self._mission_state_before_stop = self._mission_state
         self._stopped = True
+        # Nav2 gorevi iptal edilmezse Devam'da robot eski goreve kaldigi yerden devam ederdi
+        gh = self._current_goal_handle
+        if gh is not None:
+            try:
+                gh.cancel_goal_async()
+            except Exception as e:
+                self.get_logger().error(f"STOP: gorev iptali basarisiz: {e}")
+            self._current_goal_handle = None
+            self._mission_fb["sonuc"] = "STOP_IPTAL"
         self._mission_state = "STOPPED"
         self._olay("stop", "BASILDI")
         self.get_logger().warn("EMERGENCY STOP: engaged, publishing cmd_vel=0 continuously")
@@ -705,9 +714,24 @@ class WebBridgeNode(Node):
         """Resume from emergency stop: stop continuous publishing and restore mission state."""
         if self._stopped:
             self._stopped = False
-            self._mission_state = self._mission_state_before_stop or "IDLE"
-            self._mission_state_before_stop = None
+            self._mission_state = "IDLE"
+            self._olay("stop", "DEVAM")
             self.get_logger().info("EMERGENCY STOP: resumed, stopped publishing cmd_vel")
+
+    def _yeni_gorev_hazirla(self, n: int, kalan_m=None):
+        """Yeni gorev oncesi: STOP kontrolu, onceki gorevi iptal, eski rota/ozeti temizle."""
+        if self._stopped:
+            raise RuntimeError("STOP aktif: once 'Devam' ile STOP'u kaldirin")
+        gh = self._current_goal_handle
+        if gh is not None:
+            try:
+                gh.cancel_goal_async()
+            except Exception:
+                pass
+            self._current_goal_handle = None
+        self._current_path_ll = []
+        self._mission_n = n
+        self._mission_fb = {"kalan_nokta": n, "kalan_m": kalan_m, "sonuc": None}
 
     def _stopped_publisher_cb(self):
         """Timer callback that publishes zero cmd_vel while stopped."""
@@ -823,9 +847,8 @@ class WebBridgeNode(Node):
         tx = x + ileri * math.cos(yaw) - sol * math.sin(yaw)
         ty = y + ileri * math.sin(yaw) + sol * math.cos(yaw)
         hyaw = math.atan2(ty - y, tx - x)
+        self._yeni_gorev_hazirla(1, round(math.hypot(ileri, sol), 1))
         self.use_planner_mission = (mod != "DUZ")
-        self._mission_n = 1
-        self._mission_fb = {"kalan_nokta": 1, "kalan_m": round(math.hypot(ileri, sol), 1), "sonuc": None}
         self._olay("gorev", {"ic_hedef": [ileri, sol], "mod": mod})
         self.get_logger().info(f"Ic hedef: ileri {ileri} m, sol {sol} m -> map ({tx:.2f}, {ty:.2f}), mod {mod}")
         if self.use_planner_mission:
@@ -852,7 +875,7 @@ class WebBridgeNode(Node):
             raise RuntimeError("Nav2 hedefi reddetti")
         self._current_goal_handle = gh
         self._mission_state = "MISSION_STARTED"
-        gh.get_result_async().add_done_callback(self._on_mission_result)
+        gh.get_result_async().add_done_callback(lambda f, gh=gh: self._on_mission_result(f, gh))
 
     def _make_pose(self, x, y, yaw):
         pose = PoseStamped()
@@ -912,10 +935,9 @@ class WebBridgeNode(Node):
         use_planner_mission=True  -> NavigateThroughPoses (planner + BT)
         use_planner_mission=False -> FollowPath (duz cizgi, planner yok)
         """
+        self._yeni_gorev_hazirla(len(waypoints))
         if mod in ("PLANNER", "DUZ"):
             self.use_planner_mission = (mod == "PLANNER")
-        self._mission_n = len(waypoints)
-        self._mission_fb = {"kalan_nokta": len(waypoints), "kalan_m": None, "sonuc": None}
         self._olay("gorev", {"basladi": len(waypoints), "mod": mod})
         self.get_logger().info(f"{len(waypoints)} noktalı görev hazırlanıyor "
                                f"(mod: {'PLANNER' if self.use_planner_mission else 'DUZ CIZGI'})...")
@@ -987,7 +1009,7 @@ class WebBridgeNode(Node):
         self.get_logger().info('Görev kabul edildi, robot harekete başlıyor.')
         self._current_goal_handle = goal_handle
         self._mission_state = "MISSION_STARTED"
-        goal_handle.get_result_async().add_done_callback(self._on_mission_result)
+        goal_handle.get_result_async().add_done_callback(lambda f, gh=goal_handle: self._on_mission_result(f, gh))
 
     def _on_nav_fb(self, fb):
         f = fb.feedback
@@ -999,13 +1021,20 @@ class WebBridgeNode(Node):
         f = fb.feedback
         self._mission_fb.update({"kalan_m": round(float(f.distance_to_goal), 1), "hiz": round(float(f.speed), 2)})
 
-    def _on_mission_result(self, future):
+    def _on_mission_result(self, future, gh=None):
         try:
             st = future.result().status
         except Exception:
             st = -1
         ad = {4: "TAMAMLANDI", 5: "IPTAL", 6: "BASARISIZ"}.get(st, f"DURUM_{st}")
+        if gh is not None and self._current_goal_handle is not None and gh is not self._current_goal_handle:
+            self._olay("gorev", {"eski_gorev_sonucu": ad})
+            return  # yerini yeni goreve birakmis eski gorev
+        if self._stopped:
+            self._olay("gorev", {"sonuc": ad, "stop": True})
+            return  # STOP durumu/ozeti korunur
         self._mission_fb["sonuc"] = ad
+        self._current_path_ll = []
         if ad == "TAMAMLANDI":
             self._mission_fb["kalan_nokta"] = 0
         self._mission_state = "MISSION_" + ad
@@ -1037,18 +1066,22 @@ class WebBridgeNode(Node):
 
         # 2. İptal isteğini Nav2'ye gönder
         self.get_logger().info("Nav2'ye iptal sinyali gönderiliyor...")
-        future = self._current_goal_handle.cancel_goal_async()
+        gh = self._current_goal_handle
+        future = gh.cancel_goal_async()
         
         # İptal sonucunu beklemek için callback ekleyebiliriz (opsiyonel)
-        future.add_done_callback(self._cancel_done_callback)
+        future.add_done_callback(lambda f, gh=gh: self._cancel_done_callback(f, gh))
         
         self._mission_state = "CANCELLING..."
 
-    def _cancel_done_callback(self, future):
+    def _cancel_done_callback(self, future, gh=None):
         """İptal işlemi tamamlandığında çalışır"""
+        if gh is not None and gh is not self._current_goal_handle:
+            return  # bu arada yeni gorev baslamis
         self.get_logger().info("Görev başarıyla iptal edildi.")
         self._mission_state = "MISSION_CANCELLED"
-        # Handle'ı sıfırla ki tekrar iptal etmeye çalışmayalım
+        self._mission_fb["sonuc"] = "IPTAL"
+        self._current_path_ll = []
         self._current_goal_handle = None
 
     def publish_cmd_vel_joy(self, linear_x: float, angular_z_deg: float):
@@ -1215,14 +1248,13 @@ async def ws_lidar_endpoint(ws: WebSocket):
 
 
 @app.post("/api/stop")
-async def api_stop():
-    # Toggle emergency stop: if already stopped -> resume, else engage stop
-    if ros_node._stopped:
+async def api_stop(payload: Optional[Dict[str, Any]] = None):
+    # Varsayilan: STOP (idempotent). Yalnizca {"islem": "devam"} STOP'u kaldirir.
+    if (payload or {}).get("islem") == "devam":
         ros_node.resume_stop()
         return {"ok": True, "state": "resumed"}
-    else:
-        ros_node.emergency_stop()
-        return {"ok": True, "state": "stopped"}
+    ros_node.emergency_stop()
+    return {"ok": True, "state": "stopped"}
 
 
 @app.post("/api/mission")
@@ -1230,7 +1262,10 @@ async def api_mission(payload: Dict[str, Any]):
     wps = payload.get("waypoints", [])
     if not isinstance(wps, list) or len(wps) == 0:
         return {"ok": False, "error": "No waypoints provided."}
-    await ros_node.send_mission_latlon(wps, payload.get("mod"))
+    try:
+        await ros_node.send_mission_latlon(wps, payload.get("mod"))
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
     return {"ok": True}
 
 
