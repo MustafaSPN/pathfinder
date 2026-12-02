@@ -432,10 +432,12 @@ class WebBridgeNode(Node):
         except Exception:
             pass
 
-    KAYIT_HARIC = (r'/oak/(left|right)/.*'
-                   r'|/oak/(rgb|stereo)/image_raw(/(compressedDepth|theora|zstd|ffmpeg).*)?'
-                   r'|/oak/stereo/image_raw/compressed'
-                   r'|/global_costmap/costmap.*|/map')
+    # rosbag2 -x regex_search kullanir: her desen ^...$ ile sabitlenmeli. RGB yalniz JPEG (compressed) kaydedilir.
+    KAYIT_HARIC = (r'^/oak/(left|right)/.*$'
+                   r'|^/oak/(rgb|stereo)/image_raw$'
+                   r'|^/oak/(rgb|stereo)/image_raw/(compressedDepth|theora|zstd|ffmpeg).*$'
+                   r'|^/oak/stereo/image_raw/compressed$'
+                   r'|^/global_costmap/costmap.*$|^/map$')
 
     def kayit_baslat(self) -> Dict[str, Any]:
         if self._kayit_proc is not None:
