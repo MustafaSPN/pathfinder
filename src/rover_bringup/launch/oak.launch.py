@@ -1,0 +1,51 @@
+"""OAK-D Pro surucusu + oak_scan (engel taramasi).
+
+Kamera konumu base_link'e gore (olculer 2026-12-02):
+  rover 0.85 x 0.56 m, kamera onde, yerden ~0.60 m.
+  base_link yerden ~0.131 m (teker yaricapi 0.096 + 0.035) -> cam_pos_z = 0.47.
+  cam_pitch (+ = asagi bakar) zeminden olculup guncellenir.
+
+Kullanim: ros2 launch rover_bringup oak.launch.py [cam_pitch:=0.2]
+"""
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    bringup = get_package_share_directory('rover_bringup')
+    driver = os.path.join(get_package_share_directory('depthai_ros_driver_v3'), 'launch', 'driver.launch.py')
+    lc = LaunchConfiguration
+    args = [
+        DeclareLaunchArgument('params_file', default_value=os.path.join(bringup, 'config', 'oak.yaml')),
+        DeclareLaunchArgument('cam_pos_x', default_value='0.40'),
+        DeclareLaunchArgument('cam_pos_y', default_value='0.0'),
+        DeclareLaunchArgument('cam_pos_z', default_value='0.47'),
+        DeclareLaunchArgument('cam_pitch', default_value='0.0'),
+    ]
+    return LaunchDescription(args + [
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(driver),
+            launch_arguments={
+                'params_file': lc('params_file'),
+                'parent_frame': 'base_link',
+                'cam_pos_x': lc('cam_pos_x'),
+                'cam_pos_y': lc('cam_pos_y'),
+                'cam_pos_z': lc('cam_pos_z'),
+                'cam_pitch': lc('cam_pitch'),
+            }.items()),
+        Node(
+            package='rover_bringup',
+            executable='oak_scan',
+            name='oak_scan',
+            output='screen',
+            parameters=[{
+                'ground_z': -0.131,
+                'body_box': [-0.45, 0.45, -0.30, 0.30],
+            }]),
+    ])

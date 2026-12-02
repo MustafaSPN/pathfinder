@@ -8,3 +8,6 @@ get-docker.sh
 
 # NTRIP hesap bilgileri (bkz. ntrip_secrets.example.yaml)
 ntrip_secrets.yaml
+
+# saha kayitlari ve loglar (Pi'de)
+kayitlar/

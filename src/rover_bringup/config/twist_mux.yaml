@@ -7,6 +7,11 @@ twist_mux:
         timeout : 0.5
         priority: 10
 
+      algi:                    # oak_scan: kamera susarsa sifir basar -> Nav2 durur (elle surus gecer)
+        topic   : /cmd_vel_algi
+        timeout : 0.5
+        priority: 12
+
       telefon:                 # telefon kokpiti (apps/telefon_pilot), joystick'in altinda
         topic   : /cmd_vel_telefon
         timeout : 0.5

@@ -1,0 +1,27 @@
+# OAK-D Pro AF ayarlari (oak_tuned.yaml'dan, 2026-11-30 olculdu:
+# derinlik gurultusu ~8 mm @2 m, yatay aci ~78 derece, USB3, IR acik)
+/oak:
+  ros__parameters:
+    driver:
+      i_enable_ir: true
+      r_laser_dot_intensity: 0.6
+    pipeline_gen:
+      i_pipeline_type: RGBD
+      i_nn_type: none
+      i_enable_imu: true
+    rgb:
+      i_fps: 15.0
+      i_width: 640
+      i_height: 400
+    left: {i_fps: 15.0, i_width: 1280, i_height: 800}
+    right: {i_fps: 15.0, i_width: 1280, i_height: 800}
+    stereo:
+      i_depth_preset: ROBOTICS
+      i_aligned: false
+      i_width: 640
+      i_height: 400
+      i_lr_check: true
+      i_subpixel: true
+      i_enable_speckle_filter: true
+      i_enable_temporal_filter: true
+      i_enable_spatial_filter: true

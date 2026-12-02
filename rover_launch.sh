@@ -8,10 +8,17 @@ DELAY=5
 # HER PENCERE ICIN GECERLI ROS AYARLARI (BURAYA EKLENDI)
 # Bu komut zinciri her pane acildiginda calisacak
 ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_ID=0 && export ROS_LOCALHOST_ONLY=0"
+
+# OAK kamera + engel taramasi (oak.launch.py). Kapatmak icin: OAK=0 ./rover_launch.sh
+OAK="${OAK:-1}"
+
+# Her pencerenin ciktisi buraya yazilir (sonradan inceleme icin)
+LOGDIR="$HOME/ros2_ws/kayitlar/loglar/$(date +%Y%m%d_%H%M%S)"
+pencere_log() { tmux pipe-pane -o "cat >> $LOGDIR/$1.log"; }
 # ---------------
 
 # Konteynerdeki rover surecleri (tmux kapansa bile bunlar yasamaya devam eder)
-SURECLER="ros2 launch|ros2 run|micro_ros_agent|uvicorn|telefon_pilot"
+SURECLER="ros2 launch|ros2 run|ros2 bag|micro_ros_agent|uvicorn|telefon_pilot"
 
 calisanlar() {
     docker exec $CONTAINER pgrep -af "$SURECLER" 2>/dev/null | grep -v pgrep
@@ -52,7 +59,8 @@ fi
 # Eski session varsa temizle
 tmux kill-session -t $SESSION 2>/dev/null
 
-echo "Rover Sistemleri Baslatiliyor..."
+echo "Rover Sistemleri Baslatiliyor... (OAK=$OAK, loglar: $LOGDIR)"
+mkdir -p "$LOGDIR"
 
 # ---------------------------------------------------------
 # 1. PENCERE (SOL UST): Micro-ROS
@@ -60,6 +68,7 @@ echo "Rover Sistemleri Baslatiliyor..."
 tmux new-session -d -s $SESSION
 tmux rename-window -t $SESSION:0 'Rover Mission'
 
+pencere_log 1_microros
 tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
@@ -72,6 +81,7 @@ tmux send-keys "ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyAC
 # ---------------------------------------------------------
 tmux split-window -h 
 
+pencere_log 2_bringup
 tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
@@ -85,6 +95,7 @@ tmux send-keys "ros2 launch rover_bringup rover.launch.py" C-m
 tmux select-pane -t 0
 tmux split-window -v
 
+pencere_log 3_navigation
 tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
@@ -99,6 +110,7 @@ tmux select-pane -t 0
 tmux select-pane -R
 tmux split-window -v
 
+pencere_log 4_web
 tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
@@ -112,10 +124,24 @@ tmux send-keys "python3 -m uvicorn app:app --host 0.0.0.0 --port 8000" C-m
 # ---------------------------------------------------------
 tmux split-window -v
 
+pencere_log 5_telefon
 tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
 tmux send-keys "python3 apps/telefon_pilot/telefon_pilot.py" C-m
+
+
+# ---------------------------------------------------------
+# 6. PENCERE: OAK kamera + oak_scan (engel taramasi, algi kaybi korumasi)
+# ---------------------------------------------------------
+if [ "$OAK" = "1" ]; then
+    tmux split-window -v
+    pencere_log 6_oak
+    tmux send-keys "docker exec -it $CONTAINER bash" C-m
+    sleep $DELAY
+    tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
+    tmux send-keys "ros2 launch rover_bringup oak.launch.py" C-m
+fi
 
 
 # ---------------------------------------------------------

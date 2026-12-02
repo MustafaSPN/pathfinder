@@ -31,6 +31,7 @@ setup(
             # Eski node varsa kalsın, altına bunu ekle:
             'empty_map_pub = rover_bringup.empty_map:main',
             'set_datum_auto = rover_bringup.set_datum_auto:main',
+            'oak_scan = rover_bringup.oak_scan:main',
         ],
     },
 )

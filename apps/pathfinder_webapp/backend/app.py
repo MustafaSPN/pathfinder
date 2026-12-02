@@ -15,11 +15,15 @@ from rclpy.node import Node
 from rclpy.action import ActionClient
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 import time
-
+import os
+import signal
+import shutil
+import subprocess
+from datetime import datetime
 
 from robot_localization.srv import FromLL, ToLL
 from geographic_msgs.msg import GeoPoint
-from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image,CameraInfo
+from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image,CameraInfo,LaserScan
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses, FollowPath
@@ -164,12 +168,12 @@ class WebBridgeNode(Node):
         cam_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
                              history=HistoryPolicy.KEEP_LAST)
         self.create_subscription(Image, '/oak/rgb/image_raw',
-                                 lambda m: self._cam.__setitem__('rgb', (m, time.time())), cam_qos)
+                                 lambda m: self._cam_frame('rgb', m), cam_qos)
         self._oak_k = None  # depth intrinsics (fx, fy, cx, cy)
         self.create_subscription(CameraInfo, '/oak/stereo/camera_info',
                                  lambda m: setattr(self, '_oak_k', (m.k[0], m.k[4], m.k[2], m.k[5])), cam_qos)
         self.create_subscription(Image, '/oak/stereo/image_raw',
-                                 lambda m: self._cam.__setitem__('depth', (m, time.time())), cam_qos)
+                                 lambda m: self._cam_frame('depth', m), cam_qos)
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
 
@@ -178,6 +182,40 @@ class WebBridgeNode(Node):
         self._telefon_ts: Optional[float] = None
         self.create_subscription(String, '/telefon/pilot', self._on_telefon, 10)
         self.telefon_izin_pub = self.create_publisher(Bool, '/telefon/surus_izni', 10)
+
+        # --- Saha durumu (2026-12-02): kim suruyor, carpisma korumasi, kamera, Pi sagligi ---
+        # twist_mux girisleri: (ad, topic, oncelik, timeout) -- twist_mux.yaml ile ayni
+        self._mux_inputs = [("STOP", "/cmd_vel_stop", 100, 1.0), ("JOYSTICK", "/cmd_vel_joy", 20, 0.5),
+                            ("TELEFON", "/cmd_vel_telefon", 15, 0.5), ("ALGI_KAYBI", "/cmd_vel_algi", 12, 0.5),
+                            ("NAV2", "/cmd_vel", 10, 0.5)]
+        self._mux_ts: Dict[str, float] = {}
+        for ad, top, _, _ in self._mux_inputs:
+            self.create_subscription(Twist, top, lambda m, ad=ad: self._mux_ts.__setitem__(ad, time.time()), 10)
+        self._cm_in = (0.0, 0.0)   # (zaman, v) collision_monitor girisi
+        self._cm_out = (0.0, 0.0)  # (zaman, v) cikisi
+        self.create_subscription(Twist, '/cmd_vel_smoothed', lambda m: setattr(self, '_cm_in', (time.time(), m.linear.x)), 10)
+        self.create_subscription(Twist, '/cmd_vel', lambda m: setattr(self, '_cm_out', (time.time(), m.linear.x)), 10)
+        self._oak_scan_msg = None
+        self._oak_scan_ts = None
+        self._oak_durum: Dict[str, Any] = {}
+        self.create_subscription(LaserScan, '/oak/scan', self._on_oak_scan, cam_qos)
+        self.create_subscription(String, '/oak/scan_durum',
+                                 lambda m: setattr(self, '_oak_durum', json.loads(m.data)), 10)
+        self._cam_count = {'rgb': 0, 'depth': 0}
+        self._cam_hz = {'rgb': 0.0, 'depth': 0.0}
+        self._saglik: Dict[str, Any] = {}
+        self._throttle_path = '/sys/devices/platform/soc/soc:firmware/get_throttled'
+        # Gorev ilerlemesi
+        self._mission_fb: Dict[str, Any] = {}
+        self._mission_n = 0
+        # Kayit (ros2 bag + saglik/olay gunlukleri)
+        self._kayit_root = os.path.expanduser('~/ros2_ws/kayitlar')
+        self._kayit_proc: Optional[subprocess.Popen] = None
+        self._kayit_dir: Optional[str] = None
+        self._kayit_t0: Optional[float] = None
+        self._son_cm = None
+        self._son_kaynak = None
+        self.create_timer(1.0, self._saglik_cb)
 
         # Joystick yumusatma (rampa): web'den gelen hedef hiza ivme sinirlariyla yaklasilir.
         # Acil dur (/cmd_vel_stop) bu yoldan gecmez, aninda etkilidir.
@@ -284,37 +322,170 @@ class WebBridgeNode(Node):
                 self._trace.append({"lat": self._lat, "lon": self._lon})
                 if len(self._trace) > self._trace_max:
                     self._trace = self._trace[-self._trace_max:]
+    def _cam_frame(self, kind, m):
+        self._cam[kind] = (m, time.time())
+        self._cam_count[kind] += 1
+
+    def _on_oak_scan(self, msg: LaserScan):
+        self._oak_scan_msg = msg
+        self._oak_scan_ts = time.time()
+
     def oak_scan(self) -> Optional[List[float]]:
-        """Pseudo-lidar from OAK depth: nearest obstacle per 1-degree bin.
-        Same bin convention as _on_lidar (x forward, y left, CCW)."""
-        item = self._cam.get('depth')
-        if not item or self._oak_k is None or time.time() - item[1] > 2.0:
+        """/oak/scan (oak_scan dugumu, base_link) -> web'in 360 dilimlik dizisi (0 = engel yok)."""
+        m = self._oak_scan_msg
+        if m is None or time.time() - self._oak_scan_ts > 2.0:
             return None
-        if item[1] == getattr(self, '_oak_scan_src', None):
-            return self._oak_scan_cache
-        msg = item[0]
-        h, w = msg.height, msg.width
-        d = np.frombuffer(bytes(msg.data), dtype=np.uint8).reshape(h, msg.step).view(np.uint16)[:, :w]
-        step = 4
-        d = d[::step, ::step].astype(np.float32) / 1000.0  # m
-        fx, fy, cx, cy = self._oak_k
-        v, u = np.mgrid[0:h:step, 0:w:step]
-        valid = (d > 0.2) & (d < 8.0)
-        z = d[valid]                                  # optical: z forward
-        x = (u[valid] - cx) * z / fx                  # right
-        y = (v[valid] - cy) * z / fy                  # down
-        fwd, left, up = z, -x, -y
-        m = (up >= self._lidar_z_min) & (up <= self._lidar_z_max)
-        fwd, left = fwd[m], left[m]
-        r = np.hypot(fwd, left)
-        nb = self._lidar_bins
-        idx = ((np.arctan2(left, fwd) + np.pi) / (2.0 * np.pi) * nb).astype(np.int32) % nb
-        scan = np.full(nb, np.inf, dtype=np.float32)
-        np.minimum.at(scan, idx, r)
-        scan[~np.isfinite(scan)] = 0.0
-        self._oak_scan_src = item[1]
-        self._oak_scan_cache = [round(float(v), 2) for v in scan]
-        return self._oak_scan_cache
+        r = np.asarray(m.ranges, dtype=np.float32)
+        r[~np.isfinite(r)] = 0.0
+        if r.size != self._lidar_bins:
+            return None
+        return [round(float(v), 2) for v in r]
+
+    def _engel_noktalari(self) -> List[List[float]]:
+        """/oak/scan'deki engeller, robot cercevesinde [x ileri, y sol] (m)."""
+        m = self._oak_scan_msg
+        if m is None or time.time() - self._oak_scan_ts > 1.5:
+            return []
+        out = []
+        for i, r in enumerate(m.ranges):
+            if math.isfinite(r):
+                a = m.angle_min + i * m.angle_increment
+                out.append([round(r * math.cos(a), 2), round(r * math.sin(a), 2)])
+        return out
+
+    # ---------------- saha durumu ----------------
+    def _aktif_kaynak(self) -> str:
+        now = time.time()
+        for ad, _, _, to in sorted(self._mux_inputs, key=lambda x: -x[2]):
+            ts = self._mux_ts.get(ad)
+            if ts and now - ts < to:
+                return ad
+        return "YOK"
+
+    def _carpisma_durumu(self) -> str:
+        now = time.time()
+        ti, vi = self._cm_in
+        to, vo = self._cm_out
+        if now - ti > 0.5:
+            return "BEKLEMEDE"
+        if abs(vi) < 0.02:
+            return "NORMAL"
+        if now - to > 0.5 or abs(vo) < 0.02:
+            return "DUR"
+        return "YAVAS" if abs(vo) < 0.9 * abs(vi) else "NORMAL"
+
+    def _saglik_cb(self):
+        s: Dict[str, Any] = {"t": round(time.time(), 2)}
+        for k in ('rgb', 'depth'):
+            self._cam_hz[k] = float(self._cam_count[k])
+            self._cam_count[k] = 0
+        s["kamera_hz"] = dict(self._cam_hz)
+        try:
+            s["sicaklik_c"] = round(int(open('/sys/class/thermal/thermal_zone0/temp').read()) / 1000.0, 1)
+        except Exception:
+            s["sicaklik_c"] = None
+        try:
+            v = int(open(self._throttle_path).read().strip(), 16)
+            s["throttled"] = hex(v)
+            s["voltaj_dusuk_simdi"] = bool(v & 0x1)
+            s["voltaj_dusuk_oldu"] = bool(v & 0x10000)
+        except Exception:
+            s["throttled"] = None
+        try:
+            s["yuk"] = round(os.getloadavg()[0], 2)
+        except Exception:
+            s["yuk"] = None
+        try:
+            du = shutil.disk_usage(os.path.expanduser('~/ros2_ws'))
+            s["disk_bos_gb"] = round(du.free / 1e9, 1)
+        except Exception:
+            s["disk_bos_gb"] = None
+        s["kaynak"] = self._aktif_kaynak()
+        s["carpisma"] = self._carpisma_durumu()
+        s["algi"] = dict(self._oak_durum)
+        s["gps"] = self._gps_status_label if self._gps_status_label is not None else self._gps_status_text(self._gps_status_code)
+        s["gorev"] = self._mission_state
+        self._saglik = s
+        if s["carpisma"] != self._son_cm:
+            self._olay("carpisma", s["carpisma"])
+            self._son_cm = s["carpisma"]
+        if s["kaynak"] != self._son_kaynak:
+            self._olay("surucu", s["kaynak"])
+            self._son_kaynak = s["kaynak"]
+        if self._kayit_dir:
+            try:
+                with open(os.path.join(self._kayit_dir, 'saglik.jsonl'), 'a') as f:
+                    f.write(json.dumps({**s, "lat": self._lat, "lon": self._lon, "vx": self._vx}) + "\n")
+            except Exception:
+                pass
+            if self._kayit_proc is not None and self._kayit_proc.poll() is not None:
+                self.get_logger().error("ros2 bag kaydi beklenmedik sekilde durdu")
+                self._olay("kayit", "BAG_DURDU")
+                self._kayit_proc = None
+
+    def _olay(self, tur: str, deger: Any):
+        if not self._kayit_dir:
+            return
+        try:
+            with open(os.path.join(self._kayit_dir, 'olaylar.jsonl'), 'a') as f:
+                f.write(json.dumps({"t": round(time.time(), 2), "tur": tur, "deger": deger}, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    KAYIT_HARIC = (r'/oak/(left|right)/.*'
+                   r'|/oak/(rgb|stereo)/image_raw(/(compressedDepth|theora|zstd|ffmpeg).*)?'
+                   r'|/oak/stereo/image_raw/compressed'
+                   r'|/global_costmap/costmap.*|/map')
+
+    def kayit_baslat(self) -> Dict[str, Any]:
+        if self._kayit_proc is not None:
+            return {"ok": False, "error": "kayit zaten acik"}
+        ad = datetime.now().strftime('%Y%m%d_%H%M%S')
+        d = os.path.join(self._kayit_root, ad)
+        os.makedirs(d, exist_ok=True)
+        log = open(os.path.join(d, 'bag_kayit.log'), 'w')
+        self._kayit_proc = subprocess.Popen(
+            ['ros2', 'bag', 'record', '-a', '-x', self.KAYIT_HARIC, '-o', os.path.join(d, 'bag')],
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        self._kayit_dir = d
+        self._kayit_t0 = time.time()
+        self._olay("kayit", "BASLADI")
+        self.get_logger().info(f"Kayit basladi: {d}")
+        return {"ok": True, "dir": d}
+
+    def kayit_durdur(self) -> Dict[str, Any]:
+        if self._kayit_proc is None and not self._kayit_dir:
+            return {"ok": False, "error": "kayit kapali"}
+        self._olay("kayit", "DURDU")
+        if self._kayit_proc is not None:
+            try:
+                os.killpg(self._kayit_proc.pid, signal.SIGINT)
+                self._kayit_proc.wait(timeout=10)
+            except Exception:
+                try:
+                    os.killpg(self._kayit_proc.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+        d = self._kayit_dir
+        self._kayit_proc = None
+        self._kayit_dir = None
+        self._kayit_t0 = None
+        self.get_logger().info(f"Kayit durdu: {d}")
+        return {"ok": True, "dir": d}
+
+    def kayit_durumu(self) -> Dict[str, Any]:
+        if not self._kayit_dir:
+            return {"acik": False}
+        boyut = 0
+        for root, _, files in os.walk(self._kayit_dir):
+            for fn in files:
+                try:
+                    boyut += os.path.getsize(os.path.join(root, fn))
+                except OSError:
+                    pass
+        return {"acik": True, "ad": os.path.basename(self._kayit_dir),
+                "sure_s": int(time.time() - self._kayit_t0), "boyut_mb": round(boyut / 1e6, 1),
+                "bag_calisiyor": self._kayit_proc is not None}
 
     def lidar_client_add(self):
         self._lidar_clients += 1
@@ -486,6 +657,11 @@ class WebBridgeNode(Node):
             "telefon": self._telefon_durum(),
             "trace": self._trace,  # tam iz; silme sadece Clear butonu ile
             "path": self._current_path_ll,
+            "saglik": self._saglik,
+            "engel": self._engel_noktalari(),
+            "kayit": self.kayit_durumu(),
+            "gorev": {"n": self._mission_n, "mod": "PLANNER" if self.use_planner_mission else "DUZ",
+                      **self._mission_fb},
         }
 
     def _on_telefon(self, msg: String):
@@ -517,6 +693,7 @@ class WebBridgeNode(Node):
             self._mission_state_before_stop = self._mission_state
         self._stopped = True
         self._mission_state = "STOPPED"
+        self._olay("stop", "BASILDI")
         self.get_logger().warn("EMERGENCY STOP: engaged, publishing cmd_vel=0 continuously")
 
     def resume_stop(self):
@@ -680,12 +857,17 @@ class WebBridgeNode(Node):
         path.poses.append(self._make_pose(last['x'], last['y'], end_yaw))
         return path
 
-    async def send_mission_latlon(self, waypoints: List[Dict[str, float]]):
+    async def send_mission_latlon(self, waypoints: List[Dict[str, float]], mod: Optional[str] = None):
         """
         Waypoint listesini alır, dönüştürür ve göreve başlatır.
         use_planner_mission=True  -> NavigateThroughPoses (planner + BT)
         use_planner_mission=False -> FollowPath (duz cizgi, planner yok)
         """
+        if mod in ("PLANNER", "DUZ"):
+            self.use_planner_mission = (mod == "PLANNER")
+        self._mission_n = len(waypoints)
+        self._mission_fb = {"kalan_nokta": len(waypoints), "kalan_m": None, "sonuc": None}
+        self._olay("gorev", {"basladi": len(waypoints), "mod": mod})
         self.get_logger().info(f"{len(waypoints)} noktalı görev hazırlanıyor "
                                f"(mod: {'PLANNER' if self.use_planner_mission else 'DUZ CIZGI'})...")
 
@@ -717,7 +899,7 @@ class WebBridgeNode(Node):
             goal_msg = NavigateThroughPoses.Goal()
             goal_msg.poses = wp_poses
             self.get_logger().info(f"Nav2'ye {len(wp_poses)} noktalı görev gönderiliyor (planner)...")
-            send_goal_future = self._nav_client.send_goal_async(goal_msg)
+            send_goal_future = self._nav_client.send_goal_async(goal_msg, feedback_callback=self._on_nav_fb)
         else:
             # ============ YENI MOD: FollowPath (duz cizgi) ============
             if not self._follow_client.wait_for_server(timeout_sec=2.0):
@@ -740,7 +922,7 @@ class WebBridgeNode(Node):
             goal_msg.goal_checker_id = 'goal_checker'
             self.get_logger().info(
                 f"Controller'a {len(path.poses)} noktalı DUZ CIZGI yolu gönderiliyor...")
-            send_goal_future = self._follow_client.send_goal_async(goal_msg)
+            send_goal_future = self._follow_client.send_goal_async(goal_msg, feedback_callback=self._on_follow_fb)
 
         while not send_goal_future.done():
             await asyncio.sleep(0.02)
@@ -756,6 +938,31 @@ class WebBridgeNode(Node):
         self.get_logger().info('Görev kabul edildi, robot harekete başlıyor.')
         self._current_goal_handle = goal_handle
         self._mission_state = "MISSION_STARTED"
+        goal_handle.get_result_async().add_done_callback(self._on_mission_result)
+
+    def _on_nav_fb(self, fb):
+        f = fb.feedback
+        self._mission_fb.update({"kalan_nokta": int(f.number_of_poses_remaining),
+                                 "kalan_m": round(float(f.distance_remaining), 1),
+                                 "kurtarma": int(f.number_of_recoveries)})
+
+    def _on_follow_fb(self, fb):
+        f = fb.feedback
+        self._mission_fb.update({"kalan_m": round(float(f.distance_to_goal), 1), "hiz": round(float(f.speed), 2)})
+
+    def _on_mission_result(self, future):
+        try:
+            st = future.result().status
+        except Exception:
+            st = -1
+        ad = {4: "TAMAMLANDI", 5: "IPTAL", 6: "BASARISIZ"}.get(st, f"DURUM_{st}")
+        self._mission_fb["sonuc"] = ad
+        if ad == "TAMAMLANDI":
+            self._mission_fb["kalan_nokta"] = 0
+        self._mission_state = "MISSION_" + ad
+        self._current_goal_handle = None
+        self._olay("gorev", {"sonuc": ad})
+        self.get_logger().info(f"Gorev sonucu: {ad}")
 
     def _mission_accepted_callback(self, future):
         """Nav2 görevi kabul etti mi etmedi mi burada anlarız ve Handle'ı saklarız."""
@@ -940,7 +1147,7 @@ async def ws_lidar_endpoint(ws: WebSocket):
                 oak = ros_node.oak_scan()
                 if oak is not None:
                     ranges, source = oak, "oak"
-                    age = time.time() - ros_node._cam['depth'][1]
+                    age = time.time() - ros_node._oak_scan_ts
             await ws.send_json({
                 "source": source,
                 "ranges": ranges,
@@ -974,8 +1181,15 @@ async def api_mission(payload: Dict[str, Any]):
     wps = payload.get("waypoints", [])
     if not isinstance(wps, list) or len(wps) == 0:
         return {"ok": False, "error": "No waypoints provided."}
-    await ros_node.send_mission_latlon(wps)
+    await ros_node.send_mission_latlon(wps, payload.get("mod"))
     return {"ok": True}
+
+
+@app.post("/api/kayit")
+async def api_kayit(payload: Dict[str, Any]):
+    if payload.get("acik"):
+        return ros_node.kayit_baslat()
+    return await asyncio.get_event_loop().run_in_executor(None, ros_node.kayit_durdur)
 
 
 @app.post("/api/cancel")

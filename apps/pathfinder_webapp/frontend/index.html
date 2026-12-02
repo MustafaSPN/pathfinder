@@ -154,6 +154,23 @@
       box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.16);
     }
 
+
+    /* --- Saha durum karti (2026-12-02) --- */
+    .saha-card { position: sticky; top: 0; z-index: 20; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .chip { font: 600 11.5px ui-sans-serif, system-ui; padding: 4px 8px; border-radius: 999px;
+            border: 1px solid var(--border); background: rgba(255,255,255,0.04); color: var(--text); white-space: nowrap; }
+    .chip b { font-weight: 800; }
+    .chip.ok { border-color: rgba(34,197,94,.55); background: rgba(34,197,94,.12); }
+    .chip.warn { border-color: rgba(245,158,11,.6); background: rgba(245,158,11,.14); }
+    .chip.bad { border-color: rgba(239,68,68,.7); background: rgba(239,68,68,.18); }
+    .kayit-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+    .kayit-row button { flex: 0 0 auto; }
+    .btn-kayit.on { background: rgba(239,68,68,.9); color: #fff; border-color: transparent; }
+    .gorev-ozet { margin-top: 8px; font: 600 12px ui-monospace, Menlo, monospace; color: var(--muted); }
+    .mod-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12.5px; }
+    .mod-row select { flex: 1; }
+
     .side-body {
       padding: 14px;
       display: flex;
@@ -1031,15 +1048,24 @@
 
       <div class="side-body">
         <!-- Emergency Stop -->
-        <div class="card">
+        <div class="card saha-card">
           <div class="card-h">
             <span>Emergency Control</span>
             <span class="mono" id="missionStateMini">STATE: -</span>
           </div>
           <div class="card-b">
             <button class="btn-stop" id="stopBtn">🛑 STOP</button>
-            <div class="hint" style="margin-top:10px;">
-              Sends <code>cmd_vel = 0</code> immediately. Use this as a safety stop.
+            <div class="chips" id="sahaChips">
+              <span class="chip" id="chSurucu">Sürücü <b>-</b></span>
+              <span class="chip" id="chCarp">Çarpışma <b>-</b></span>
+              <span class="chip" id="chAlgi">Algı <b>-</b></span>
+              <span class="chip" id="chKam">Kamera <b>-</b></span>
+              <span class="chip" id="chGps">GPS <b>-</b></span>
+              <span class="chip" id="chPi">Pi <b>-</b></span>
+            </div>
+            <div class="kayit-row">
+              <button class="btn-kayit" id="kayitBtn">● Kayıt</button>
+              <span class="mono" id="kayitText" style="font-size:12px;">kapalı</span>
             </div>
           </div>
         </div>
@@ -1134,6 +1160,14 @@ Example:
 
             <div id="wpList" class="wp-list"></div>
 
+            <div class="mod-row">
+              <span>Mod</span>
+              <select id="gorevMod">
+                <option value="PLANNER">Planlayıcı (engelden dolaşır)</option>
+                <option value="DUZ">Düz çizgi (engelde durur)</option>
+              </select>
+            </div>
+            <div class="gorev-ozet" id="gorevOzet">görev yok</div>
             <div class="btn-row" style="margin-top:10px;">
               <button class="btn-primary" id="sendBtn">Send Mission</button>
               <button id="cancelBtn">Cancel Mission</button>
@@ -1617,6 +1651,7 @@ Example:
       }
 
       telefonGuncelle(msg.telefon ?? null);
+      try { sahaGuncelle(msg); } catch (e) { console.warn(e); }
 
       const st = msg.mission_state ?? "-";
       $("missionStateMini").textContent = `STATE: ${st}`;
@@ -1686,12 +1721,90 @@ Example:
       }
     };
 
+
+    // ---------------------------
+    // Saha durumu, kayit, gorev, haritada engeller (2026-12-02)
+    // ---------------------------
+    function chip(id, text, cls) {
+      const el = $(id); if (!el) return;
+      el.querySelector("b").textContent = text;
+      el.classList.remove("ok", "warn", "bad");
+      if (cls) el.classList.add(cls);
+    }
+    const engelLayer = L.layerGroup().addTo(map);
+    function engelCiz(pts) {
+      engelLayer.clearLayers();
+      if (!pts || !pts.length || !Number.isFinite(robot.lat)) return;
+      const h = (robot.yaw_deg || 0) * Math.PI / 180;
+      const mPerLon = 111320 * Math.cos(robot.lat * Math.PI / 180);
+      for (const [x, y] of pts) {
+        const e = x * Math.sin(h) - y * Math.cos(h);
+        const n = x * Math.cos(h) + y * Math.sin(h);
+        const r = Math.hypot(x, y);
+        L.circleMarker([robot.lat + n / 111320, robot.lon + e / mPerLon], {
+          radius: 3, weight: 0, fillOpacity: 0.9,
+          fillColor: r < 1.0 ? "#ef4444" : (r < 2.0 ? "#f59e0b" : "#22d3ee"),
+        }).addTo(engelLayer);
+      }
+    }
+    function sahaGuncelle(msg) {
+      const s = msg.saglik || {};
+      const kaynak = s.kaynak || "-";
+      chip("chSurucu", kaynak, kaynak === "STOP" || kaynak === "ALGI_KAYBI" ? "bad" : (kaynak === "YOK" ? "" : "ok"));
+      const c = s.carpisma || "-";
+      chip("chCarp", c, c === "DUR" ? "bad" : (c === "YAVAS" ? "warn" : (c === "NORMAL" ? "ok" : "")));
+      const a = s.algi || {};
+      if (a.durum === "OK") {
+        const ey = a.en_yakin_m;
+        chip("chAlgi", ey != null ? `${ey} m` : "temiz", ey != null && ey < 1.0 ? "warn" : "ok");
+      } else {
+        chip("chAlgi", a.durum ? "YOK" : "-", a.durum ? "bad" : "");
+      }
+      const kh = s.kamera_hz || {};
+      const d = kh.depth || 0, r = kh.rgb || 0;
+      chip("chKam", `${r}/${d} Hz`, d >= 10 ? "ok" : (d > 0 ? "warn" : "bad"));
+      const g = s.gps || "-";
+      chip("chGps", g, /RTK FIX/i.test(g) ? "ok" : (/float/i.test(g) ? "warn" : (/no|unknown/i.test(g) ? "bad" : "")));
+      const vd = s.voltaj_dusuk_simdi, vo = s.voltaj_dusuk_oldu;
+      chip("chPi", `${s.sicaklik_c ?? "-"}°C${vd ? " ⚡DÜŞÜK" : (vo ? " ⚡oldu" : "")}`,
+           vd ? "bad" : ((vo || (s.sicaklik_c || 0) > 75) ? "warn" : "ok"));
+
+      const k = msg.kayit || {};
+      const kb = $("kayitBtn");
+      if (k.acik) {
+        kb.textContent = "■ Durdur"; kb.classList.add("on");
+        const dk = Math.floor(k.sure_s / 60), sn = String(k.sure_s % 60).padStart(2, "0");
+        $("kayitText").textContent = `${k.ad} · ${dk}:${sn} · ${k.boyut_mb} MB · boş ${s.disk_bos_gb ?? "-"} GB` + (k.bag_calisiyor ? "" : " · BAG DURDU!");
+      } else {
+        kb.textContent = "● Kayıt"; kb.classList.remove("on");
+        $("kayitText").textContent = `kapalı · boş ${s.disk_bos_gb ?? "-"} GB`;
+      }
+
+      const gv = msg.gorev || {};
+      if (gv.n) {
+        const parts = [`mod ${gv.mod}`];
+        if (gv.kalan_nokta != null) parts.push(`kalan nokta ${gv.kalan_nokta}/${gv.n}`);
+        if (gv.kalan_m != null) parts.push(`kalan ${gv.kalan_m} m`);
+        if (gv.kurtarma) parts.push(`kurtarma ${gv.kurtarma}`);
+        if (gv.sonuc) parts.push(`SONUÇ: ${gv.sonuc}`);
+        $("gorevOzet").textContent = parts.join(" · ");
+      }
+      engelCiz(msg.engel);
+    }
+    $("kayitBtn").onclick = async () => {
+      const acik = !$("kayitBtn").classList.contains("on");
+      try {
+        const r = await postJSON("/api/kayit", { acik });
+        log(r.ok ? "I" : "E", acik ? `Kayıt: ${r.dir || r.error}` : `Kayıt durdu: ${r.dir || r.error}`);
+      } catch (e) { log("E", `Kayıt hatası: ${e.message}`); }
+    };
+
     $("sendBtn").onclick = async () => {
       try {
         const wps = parseWaypoints($("wps").value);
         if (!wps.length) return alert("No waypoints.");
         log("I", `Sending mission with ${wps.length} waypoint(s)…`);
-        await postJSON("/api/mission", { waypoints: wps });
+        await postJSON("/api/mission", { waypoints: wps, mod: $("gorevMod").value });
         log("I", "Mission sent successfully.");
       } catch (e) {
         log("E", `Mission send failed: ${e.message}`);

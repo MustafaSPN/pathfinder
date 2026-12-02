@@ -70,7 +70,7 @@ controller_server:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
       # HEDEF HIZ
-      desired_linear_vel: 0.8 
+      desired_linear_vel: 0.5   # test donemi siniri (2026-12-02); eskisi 0.8
       max_angular_vel: 4.0
       # Lookahead Tuning (Hız arttıkça burası artmalı)
       use_velocity_scaled_lookahead_dist: true
@@ -89,6 +89,9 @@ controller_server:
       regulated_linear_scaling_min_speed: 0.0 # Virajda çok yavaşlamasın (0.4 m/s altına inmez)
 
       allow_reversing: false
+      # Rota uzerinde engel varsa (yerel haritada) dur
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 1.5
       transform_tolerance: 1.0
       max_angular_accel: 15.0
 
@@ -130,7 +133,22 @@ global_costmap:
       track_unknown_space: false
       rolling_window: false
       always_send_full_costmap: true
-      plugins: ["static_layer", "inflation_layer"]
+      footprint: "[[0.43, 0.29], [0.43, -0.29], [-0.43, -0.29], [-0.43, 0.29]]"   # 0.85 x 0.56 m + pay
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: oak
+        oak:
+          topic: /oak/scan
+          data_type: "LaserScan"
+          clearing: true
+          marking: true
+          inf_is_valid: true
+          raytrace_max_range: 6.0
+          obstacle_max_range: 5.0
+          max_obstacle_height: 2.0
+          expected_update_rate: 1.0
 
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -151,12 +169,27 @@ local_costmap:
       update_frequency: 5.0
       publish_frequency: 2.0
       rolling_window: true
-      width: 20
-      height: 20
-      resolution: 0.5
+      width: 12
+      height: 12
+      resolution: 0.1   # engel algilama icin 0.5'ten inceltildi
       track_unknown_space: false
       always_send_full_costmap: true
-      plugins: ["inflation_layer"]
+      footprint: "[[0.43, 0.29], [0.43, -0.29], [-0.43, -0.29], [-0.43, 0.29]]"   # 0.85 x 0.56 m + pay
+      plugins: ["obstacle_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: oak
+        oak:
+          topic: /oak/scan
+          data_type: "LaserScan"
+          clearing: true
+          marking: true
+          inf_is_valid: true
+          raytrace_max_range: 6.0
+          obstacle_max_range: 5.0
+          max_obstacle_height: 2.0
+          expected_update_rate: 1.0
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -217,7 +250,7 @@ velocity_smoother:
 
     # --- HIZ LIMITLERI (0.8 m/s için güncellendi) ---
     # Max hızın üzerine %10 pay bıraktık ki controller limitte takılmasın
-    max_velocity: [0.9, 0.0, 4.0] 
+    max_velocity: [0.55, 0.0, 4.0]   # test donemi; eskisi 0.9
     min_velocity: [0.0, 0.0, -4.0] # Geri vites limiti artırıldı
 
     # İvmelenme (Hıza ulaşması için artırıldı)
@@ -242,3 +275,39 @@ lifecycle_manager:
       - bt_navigator
       - waypoint_follower
       - velocity_smoother
+# ==========================
+# COLLISION MONITOR (2026-12-02)
+# Nav2 komutu: velocity_smoother -> cmd_vel_smoothed -> collision_monitor -> /cmd_vel -> twist_mux
+# Elle surus (joystick/telefon) bunun disinda; STOP her zaman en ustte.
+# ==========================
+collision_monitor:
+  ros__parameters:
+    use_sim_time: false
+    base_frame_id: "base_link"
+    odom_frame_id: "odom"
+    cmd_vel_in_topic: "cmd_vel_smoothed"
+    cmd_vel_out_topic: "cmd_vel"
+    transform_tolerance: 0.5
+    source_timeout: 1.0
+    stop_pub_timeout: 2.0
+    polygons: ["PolygonStop", "PolygonSlow"]
+    PolygonStop:
+      type: "polygon"
+      # govde on yuzu x=0.43; 0.6 m onu + yanlarda 5 cm pay
+      points: [1.03, 0.34, 1.03, -0.34, 0.43, -0.34, 0.43, 0.34]
+      action_type: "stop"
+      max_points: 3
+      visualize: true
+      polygon_pub_topic: "polygon_stop"
+    PolygonSlow:
+      type: "polygon"
+      points: [1.63, 0.45, 1.63, -0.45, 0.43, -0.45, 0.43, 0.45]
+      action_type: "slowdown"
+      max_points: 3
+      slowdown_ratio: 0.5
+      visualize: true
+      polygon_pub_topic: "polygon_slowdown"
+    observation_sources: ["oak"]
+    oak:
+      type: "scan"
+      topic: "/oak/scan"
