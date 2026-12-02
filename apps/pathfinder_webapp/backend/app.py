@@ -216,6 +216,9 @@ class WebBridgeNode(Node):
         self._son_cm = None
         self._son_kaynak = None
         self.create_timer(1.0, self._saglik_cb)
+        # Ic mekan testi: GPS yokken de kuresel EKF map cercevesinde konum uretir
+        self._map_pose = None  # (zaman, x, y, yaw)
+        self.create_subscription(Odometry, '/odometry/global', self._on_map_odom, 10)
 
         # Joystick yumusatma (rampa): web'den gelen hedef hiza ivme sinirlariyla yaklasilir.
         # Acil dur (/cmd_vel_stop) bu yoldan gecmez, aninda etkilidir.
@@ -807,6 +810,50 @@ class WebBridgeNode(Node):
             self.get_logger().error(f"Servis çağrısı hatası: {e}")
             return None, None
 
+    def _on_map_odom(self, msg: Odometry):
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self._map_pose = (time.time(), msg.pose.pose.position.x, msg.pose.pose.position.y, yaw)
+
+    async def ic_hedef(self, ileri: float, sol: float, mod: str):
+        """Robota gore goreli hedef (m): GPS gerekmez. mod PLANNER -> NavigateThroughPoses, DUZ -> FollowPath."""
+        if self._map_pose is None or time.time() - self._map_pose[0] > 1.0:
+            raise RuntimeError("map konumu yok (/odometry/global gelmiyor)")
+        _, x, y, yaw = self._map_pose
+        tx = x + ileri * math.cos(yaw) - sol * math.sin(yaw)
+        ty = y + ileri * math.sin(yaw) + sol * math.cos(yaw)
+        hyaw = math.atan2(ty - y, tx - x)
+        self.use_planner_mission = (mod != "DUZ")
+        self._mission_n = 1
+        self._mission_fb = {"kalan_nokta": 1, "kalan_m": round(math.hypot(ileri, sol), 1), "sonuc": None}
+        self._olay("gorev", {"ic_hedef": [ileri, sol], "mod": mod})
+        self.get_logger().info(f"Ic hedef: ileri {ileri} m, sol {sol} m -> map ({tx:.2f}, {ty:.2f}), mod {mod}")
+        if self.use_planner_mission:
+            if not self._nav_client.wait_for_server(timeout_sec=2.0):
+                raise RuntimeError("Nav2 (/navigate_through_poses) hazir degil")
+            g = NavigateThroughPoses.Goal()
+            g.poses = [self._make_pose(tx, ty, hyaw)]
+            fut = self._nav_client.send_goal_async(g, feedback_callback=self._on_nav_fb)
+        else:
+            if not self._follow_client.wait_for_server(timeout_sec=2.0):
+                raise RuntimeError("controller (/follow_path) hazir degil")
+            path = self._build_straight_path([{'x': x, 'y': y}, {'x': tx, 'y': ty}])
+            self.plan_pub.publish(path)
+            g = FollowPath.Goal()
+            g.path = path
+            g.controller_id = 'FollowPath'
+            g.goal_checker_id = 'goal_checker'
+            fut = self._follow_client.send_goal_async(g, feedback_callback=self._on_follow_fb)
+        while not fut.done():
+            await asyncio.sleep(0.02)
+        gh = fut.result()
+        if not gh.accepted:
+            self._mission_state = "MISSION_REJECTED"
+            raise RuntimeError("Nav2 hedefi reddetti")
+        self._current_goal_handle = gh
+        self._mission_state = "MISSION_STARTED"
+        gh.get_result_async().add_done_callback(self._on_mission_result)
+
     def _make_pose(self, x, y, yaw):
         pose = PoseStamped()
         pose.header.frame_id = 'map'
@@ -1185,6 +1232,19 @@ async def api_mission(payload: Dict[str, Any]):
         return {"ok": False, "error": "No waypoints provided."}
     await ros_node.send_mission_latlon(wps, payload.get("mod"))
     return {"ok": True}
+
+
+@app.post("/api/ic_hedef")
+async def api_ic_hedef(payload: Dict[str, Any]):
+    try:
+        ileri = float(payload.get("ileri", 0.0))
+        sol = float(payload.get("sol", 0.0))
+        if not (0.0 < math.hypot(ileri, sol) <= 15.0):
+            return {"ok": False, "error": "mesafe 0-15 m olmali"}
+        await ros_node.ic_hedef(ileri, sol, payload.get("mod", "DUZ"))
+        return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 @app.post("/api/kayit")

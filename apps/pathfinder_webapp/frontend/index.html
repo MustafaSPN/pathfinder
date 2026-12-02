@@ -1167,6 +1167,12 @@ Example:
                 <option value="DUZ">Düz çizgi (engelde durur)</option>
               </select>
             </div>
+            <div class="mod-row" title="GPS gerekmez: robotun su anki konumuna gore hedef (ic mekan testi)">
+              <span>İç hedef</span>
+              <input id="icIleri" type="number" step="0.5" value="3" style="width:64px"> m ileri
+              <input id="icSol" type="number" step="0.5" value="0" style="width:64px"> m sol
+              <button id="icBtn">Git</button>
+            </div>
             <div class="gorev-ozet" id="gorevOzet">görev yok</div>
             <div class="btn-row" style="margin-top:10px;">
               <button class="btn-primary" id="sendBtn">Send Mission</button>
@@ -1791,6 +1797,14 @@ Example:
       }
       engelCiz(msg.engel);
     }
+    $("icBtn").onclick = async () => {
+      const ileri = parseFloat($("icIleri").value) || 0, sol = parseFloat($("icSol").value) || 0;
+      if (!confirm(`Robot ${ileri} m ileri, ${sol} m sola otonom gidecek (${$("gorevMod").value}). Joystick hazır mı?`)) return;
+      try {
+        const r = await postJSON("/api/ic_hedef", { ileri, sol, mod: $("gorevMod").value });
+        log(r.ok ? "I" : "E", r.ok ? `İç hedef gönderildi: ${ileri} m ileri, ${sol} m sol` : `İç hedef: ${r.error}`);
+      } catch (e) { log("E", `İç hedef hatası: ${e.message}`); }
+    };
     $("kayitBtn").onclick = async () => {
       const acik = !$("kayitBtn").classList.contains("on");
       try {
