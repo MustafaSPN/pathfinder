@@ -23,7 +23,7 @@ from datetime import datetime
 
 from robot_localization.srv import FromLL, ToLL
 from geographic_msgs.msg import GeoPoint
-from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image,CameraInfo,LaserScan
+from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image,CameraInfo,LaserScan,CompressedImage
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses, FollowPath
@@ -76,7 +76,7 @@ app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 @app.get("/")
 def root():
-    return FileResponse(str(FRONTEND_DIR / "index.html"))
+    return FileResponse(str(FRONTEND_DIR / "index.html"), headers={"Cache-Control": "no-cache"})
 
 
 def quat_to_heading(x, y, z, w):
@@ -167,7 +167,7 @@ class WebBridgeNode(Node):
         self._cam: Dict[str, Any] = {}
         cam_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
                              history=HistoryPolicy.KEEP_LAST)
-        self.create_subscription(Image, '/oak/rgb/image_raw',
+        self.create_subscription(CompressedImage, '/oak/rgb/image_raw/compressed',
                                  lambda m: self._cam_frame('rgb', m), cam_qos)
         self._oak_k = None  # depth intrinsics (fx, fy, cx, cy)
         self.create_subscription(CameraInfo, '/oak/stereo/camera_info',
@@ -563,8 +563,8 @@ class WebBridgeNode(Node):
         """Callback for Nav2 global plan updates."""
         # Safe way to bridge ROS callback thread -> asyncio loop
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
+            loop = getattr(self, "_loop", None)  # geri cagri ROS is parcaciginda: web dongusune gonder
+            if loop is not None and loop.is_running():
                  asyncio.run_coroutine_threadsafe(self._process_plan(msg), loop)
             else:
                 # Fallback if loop logic is tricky (rare case in FastAPI app context)
@@ -1128,20 +1128,34 @@ async def on_startup():
     global ros_node, ros_spin_task
     rclpy.init(args=None)
     ros_node = WebBridgeNode()
+    ros_node._loop = asyncio.get_running_loop()
 
-    async def spin():
-        while rclpy.ok():
-            rclpy.spin_once(ros_node, timeout_sec=0.1)
-            await asyncio.sleep(0.01)
+    # ROS ayri is parcaciginda doner (2026-12-07). Eskiden asyncio dongusunde her 10 ms'de
+    # TEK geri cagri isleniyordu: /oak/scan 15 Hz yerine 6 Hz geliyor, bos spin_once
+    # web dongusunu 100 ms'ye kadar bloke ediyordu (STOP istekleri dahil).
+    import threading
+    from rclpy.executors import SingleThreadedExecutor
+    ex = SingleThreadedExecutor()
+    ex.add_node(ros_node)
 
-    ros_spin_task = asyncio.get_event_loop().create_task(spin())
+    def spin():
+        try:
+            ex.spin()
+        except Exception as e:  # kapanista
+            print(f"ROS spin bitti: {e}")
+
+    ros_spin_task = threading.Thread(target=spin, name="ros_spin", daemon=True)
+    ros_spin_task.start()
+    ros_node._executor = ex
 
 
 @app.on_event("shutdown")
 async def on_shutdown():
     global ros_node, ros_spin_task
+    if ros_node and getattr(ros_node, "_executor", None):
+        ros_node._executor.shutdown(timeout_sec=1.0)
     if ros_spin_task:
-        ros_spin_task.cancel()
+        ros_spin_task.join(timeout=2.0)
     if ros_node:
         ros_node.destroy_node()
     rclpy.shutdown()
@@ -1149,6 +1163,14 @@ async def on_shutdown():
 
 def _image_to_jpeg(msg) -> Optional[bytes]:
     import cv2
+    if isinstance(msg, CompressedImage):
+        if "jpeg" in msg.format or "jpg" in msg.format:
+            return bytes(msg.data)
+        img = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        return jpg.tobytes() if ok else None
     h, w, enc = msg.height, msg.width, msg.encoding
     buf = np.frombuffer(bytes(msg.data), dtype=np.uint8)
     if enc in ("bgr8", "rgb8"):
