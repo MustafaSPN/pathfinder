@@ -33,7 +33,12 @@ durdur() {
     done
     if [ -n "$(calisanlar)" ]; then                                 # kapanmayanlar (or. micro-ROS agent)
         docker exec $CONTAINER pkill -TERM -f "$SURECLER" 2>/dev/null
-        sleep 2
+        sleep 3
+    fi
+    if [ -n "$(calisanlar)" ]; then                                 # son care: zorla kapat
+        echo "Zorla kapatiliyor:"; calisanlar
+        docker exec $CONTAINER pkill -KILL -f "$SURECLER" 2>/dev/null
+        sleep 1
     fi
     tmux kill-session -t $SESSION 2>/dev/null
     if [ -n "$(calisanlar)" ]; then
@@ -116,7 +121,8 @@ sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
 tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
 tmux send-keys "cd apps/pathfinder_webapp/backend/" C-m
-tmux send-keys "python3 -m uvicorn app:app --host 0.0.0.0 --port 8000" C-m
+# acik tarayici baglantisi (WebSocket/kamera) kapanisi bekletmesin: en fazla 3 sn
+tmux send-keys "python3 -m uvicorn app:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 3" C-m
 
 
 # ---------------------------------------------------------
