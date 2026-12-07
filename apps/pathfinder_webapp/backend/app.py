@@ -201,8 +201,10 @@ class WebBridgeNode(Node):
         self.create_subscription(LaserScan, '/oak/scan', self._on_oak_scan, cam_qos)
         self.create_subscription(String, '/oak/scan_durum',
                                  lambda m: setattr(self, '_oak_durum', json.loads(m.data)), 10)
-        self._cam_count = {'rgb': 0, 'depth': 0}
-        self._cam_hz = {'rgb': 0.0, 'depth': 0.0}
+        # rgb/depth: web'in yakalayabildigi kare hizi (Python tek is parcacigi, kameradan dusuk olabilir)
+        # tarama: /oak/scan hizi = derinligin engel algisina gercekten ulasma hizi (asil saglik olcusu)
+        self._cam_count = {'rgb': 0, 'depth': 0, 'tarama': 0}
+        self._cam_hz = {'rgb': 0.0, 'depth': 0.0, 'tarama': 0.0}
         self._saglik: Dict[str, Any] = {}
         self._throttle_path = '/sys/devices/platform/soc/soc:firmware/get_throttled'
         # Gorev ilerlemesi
@@ -332,6 +334,7 @@ class WebBridgeNode(Node):
     def _on_oak_scan(self, msg: LaserScan):
         self._oak_scan_msg = msg
         self._oak_scan_ts = time.time()
+        self._cam_count['tarama'] += 1
 
     def oak_scan(self) -> Optional[List[float]]:
         """/oak/scan (oak_scan dugumu, base_link) -> web dizisi (0 = engel yok), dilim sayisi taramaninki."""
@@ -379,7 +382,7 @@ class WebBridgeNode(Node):
 
     def _saglik_cb(self):
         s: Dict[str, Any] = {"t": round(time.time(), 2)}
-        for k in ('rgb', 'depth'):
+        for k in ('rgb', 'depth', 'tarama'):
             self._cam_hz[k] = float(self._cam_count[k])
             self._cam_count[k] = 0
         s["kamera_hz"] = dict(self._cam_hz)

@@ -1825,8 +1825,10 @@
         chip("chAlgi", a.durum ? "YOK" : "-", a.durum ? "bad" : "");
       }
       const kh = s.kamera_hz || {};
-      const d = kh.depth || 0, r = kh.rgb || 0;
-      chip("chKam", `${r}/${d} Hz`, d >= 10 ? "ok" : (d > 0 ? "warn" : "bad"));
+      // tarama = derinlikten engel taramasi (asil saglik); rgb = web'in aldigi goruntu
+      const t = kh.tarama || 0;
+      chip("chKam", `tarama ${t} Hz`, t >= 10 ? "ok" : (t > 0 ? "warn" : "bad"));
+      $("chKam").title = `Engel taraması ${t} Hz · web'e gelen RGB ${kh.rgb || 0} / derinlik ${kh.depth || 0} Hz`;
       const g = s.gps || "-";
       chip("chGps", g, /RTK FIX/i.test(g) ? "ok" : (/float/i.test(g) ? "warn" : (/no|unknown/i.test(g) ? "bad" : "")));
       const vd = s.voltaj_dusuk_simdi, vo = s.voltaj_dusuk_oldu;
