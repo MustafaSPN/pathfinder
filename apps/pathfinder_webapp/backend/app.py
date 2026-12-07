@@ -334,13 +334,13 @@ class WebBridgeNode(Node):
         self._oak_scan_ts = time.time()
 
     def oak_scan(self) -> Optional[List[float]]:
-        """/oak/scan (oak_scan dugumu, base_link) -> web'in 360 dilimlik dizisi (0 = engel yok)."""
+        """/oak/scan (oak_scan dugumu, base_link) -> web dizisi (0 = engel yok), dilim sayisi taramaninki."""
         m = self._oak_scan_msg
         if m is None or time.time() - self._oak_scan_ts > 2.0:
             return None
         r = np.asarray(m.ranges, dtype=np.float32)
         r[~np.isfinite(r)] = 0.0
-        if r.size != self._lidar_bins:
+        if abs(m.angle_min + math.pi) > 1e-3:  # web dizisi -pi'den baslar
             return None
         return [round(float(v), 2) for v in r]
 
@@ -1225,15 +1225,17 @@ async def ws_lidar_endpoint(ws: WebSocket):
             await asyncio.sleep(0.2)  # 5 Hz
             age = (time.time() - ros_node._lidar_ts) if ros_node._lidar_ts else None
             ranges, source = ros_node._lidar_scan, "lidar"
+            bins = ros_node._lidar_bins
             if age is None or age > 2.0:
                 oak = ros_node.oak_scan()
                 if oak is not None:
                     ranges, source = oak, "oak"
+                    bins = len(oak)
                     age = time.time() - ros_node._oak_scan_ts
             await ws.send_json({
                 "source": source,
                 "ranges": ranges,
-                "bins": ros_node._lidar_bins,
+                "bins": bins,
                 "min_range": ros_node._lidar_min_range,
                 "max_range": ros_node._lidar_max_range,
                 "z_min": ros_node._lidar_z_min,

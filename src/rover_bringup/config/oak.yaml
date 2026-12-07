@@ -17,6 +17,8 @@
     right: {i_fps: 15.0, i_width: 1280, i_height: 800}
     stereo:
       i_depth_preset: ROBOTICS
+      i_fps: 15.0                    # varsayilan 30'du; sol/sag 15 fps ile esit
+      i_subpixel_fractional_bits: 5  # uzak mesafede daha ince derinlik adimi (varsayilan 3)
       i_aligned: false
       i_width: 640
       i_height: 400

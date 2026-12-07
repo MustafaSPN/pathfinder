@@ -1,8 +1,14 @@
 """OAK derinliginden engel taramasi (LaserScan) + algi kaybi korumasi.
 
 /oak/stereo/image_raw (16UC1, mm) + camera_info -> base_link'te noktalar ->
-zeminden yukseklik bandindaki noktalar engel -> 1 derecelik dilimlerde en yakin
-mesafe -> /oak/scan (frame base_link).
+zeminden yukseklik bandindaki noktalar engel -> 0.5 derecelik dilimlerde saglam
+yakin mesafe (dusuk yuzdelik) -> /oak/scan (frame base_link).
+
+Gurultu (2026-12-07 olcum: 3-6 m'de titreme ort 11 cm, maks 53 cm):
+  - dilimde en yakin tek nokta yerine 'range_percentile' yuzdeligi (tekil gurultu noktasi engel olmaz)
+  - minimum nokta sayisi mesafeyle olceklenir (yakinda cok nokta beklenir)
+  - 'near_m' otesi: son 3 taramanin medyani; donus odom ile telafi edilir.
+    'near_m' icindeki engel gecikmesiz gecer (guvenlik).
 
 Kamera dilimi gorduyse ama engel yoksa menzil = inf (Nav2 orayi temizler);
 gormedigi dilimler NaN (bilgi yok, temizlenmez).
@@ -44,11 +50,16 @@ class OakScan(Node):
         self.range_min = p('range_min', 0.2).value
         self.range_max = p('range_max', 6.0).value
         self.step = int(p('pixel_step', 2).value)
-        self.min_hits = int(p('min_hits', 3).value)          # dilimde bu kadar nokta yoksa gurultu
+        self.min_hits = int(p('min_hits', 3).value)          # uzakta gereken en az engel noktasi
+        self.hits_1m = float(p('hits_at_1m', 12.0).value)    # 1 m'de gereken; ~1/r^2 ile azalir
+        self.pct = float(p('range_percentile', 10.0).value)  # dilim mesafesi = bu yuzdelik
+        self.near_m = float(p('near_m', 2.0).value)          # bunun icindeki engeller gecikmesiz
+        self.odom_frame = p('odom_frame', 'odom').value
         # Govde filtresi: base_link'te bu kutunun icindeki noktalar yok sayilir
         self.body = p('body_box', [-0.45, 0.45, -0.30, 0.30]).value  # xmin xmax ymin ymax
         self.stale_timeout = p('stale_timeout', 1.0).value
-        self.nbins = 360
+        self.nbins = int(p('bins', 720).value)
+        self.hist = []  # (yaw, ranges) son taramalar
 
         self.tf_buf = Buffer()
         self.tf_lis = TransformListener(self.tf_buf, self)
@@ -120,11 +131,18 @@ class OakScan(Node):
         ranges = np.full(self.nbins, np.inf, np.float32)
         if ob.any():
             oi, orr = idx[ob], r[ob]
-            # gurultu: dilimde min_hits'ten az engel noktasi varsa yok say
+            o = np.lexsort((orr, oi))                       # dilime, sonra mesafeye gore
+            oi, orr = oi[o], orr[o]
             cnt = np.bincount(oi, minlength=self.nbins)
-            np.minimum.at(ranges, oi, orr)
-            ranges[cnt < self.min_hits] = np.inf
+            start = np.concatenate(([0], np.cumsum(cnt)[:-1]))
+            has = cnt > 0
+            k = start + np.floor((cnt - 1) * self.pct / 100.0).astype(np.int64)
+            ranges[has] = orr[k[has]]
+            # gurultu esigi: mesafeyle olceklenen en az nokta sayisi
+            need = np.clip(np.ceil(self.hits_1m / np.maximum(ranges, 0.3) ** 2), self.min_hits, 40)
+            ranges[has & (cnt < need)] = np.inf
         ranges[~seen] = np.nan
+        ranges = self.temporal(ranges, msg.header.stamp)
 
         sc = LaserScan()
         sc.header.stamp = msg.header.stamp
@@ -145,6 +163,38 @@ class OakScan(Node):
             'zemin_orani': round(float(gnd.mean()), 3) if gnd.size else 0.0,
             'zemin_medyan_z': round(float(np.median(zz[gnd])), 3) if gnd.any() else None,
         }
+
+    def yaw_now(self, stamp):
+        try:
+            tr = self.tf_buf.lookup_transform(self.odom_frame, self.base_frame, rclpy.time.Time())
+        except Exception:
+            return None
+        q = tr.transform.rotation
+        return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+    def temporal(self, cur, stamp):
+        """near_m otesinde son 3 taramanin medyani (donus telafili). Yakin engel aninda gecer."""
+        yaw = self.yaw_now(stamp)
+        self.hist.append((yaw, cur.copy()))
+        self.hist = self.hist[-3:]
+        if len(self.hist) < 3:
+            return cur
+        inc = 2 * math.pi / self.nbins
+        H = []
+        for y, r in self.hist:
+            if y is not None and yaw is not None:
+                # eski taramayi simdiki base_link acisina kaydir
+                sh = int(round(math.atan2(math.sin(y - yaw), math.cos(y - yaw)) / inc))
+                r = np.roll(r, sh)
+            H.append(np.where(np.isfinite(r), r, np.inf))
+        H = np.sort(np.stack(H), axis=0)
+        nf = np.isfinite(H).sum(0)
+        med = np.where(nf == 3, H[1], 0.5 * (H[0] + H[1]))  # inf'ler sona siralanir
+        out = np.where(nf >= 2, med, np.inf).astype(np.float32)
+        near = np.isfinite(cur) & (cur < self.near_m)
+        out[near] = np.minimum(out[near], cur[near])
+        out[np.isnan(cur)] = np.nan
+        return out
 
     def watchdog(self):
         if time.monotonic() - self.last_depth > self.stale_timeout:
