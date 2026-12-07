@@ -46,6 +46,9 @@ def generate_launch_description():
             output='screen',
             parameters=[{
                 'ground_z': -0.131,
+                # ROBOTICS preseti derinligi 320x200'e indiriyor: her piksel kullanilir
+                # (A/B 2026-12-07: p90 titreme 10.4 -> 7.9 cm)
+                'pixel_step': 1,
                 'body_box': [-0.45, 0.45, -0.30, 0.30],
             }]),
     ])
