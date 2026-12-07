@@ -436,8 +436,9 @@ class WebBridgeNode(Node):
             pass
 
     # rosbag2 -x regex_search kullanir: her desen ^...$ ile sabitlenmeli. RGB yalniz JPEG (compressed) kaydedilir.
+    # Derinlik ham kaydedilir (320x200 16 bit, ~7 GB/saat): zemin modeli egitiminde otomatik etiket kaynagi.
     KAYIT_HARIC = (r'^/oak/(left|right)/.*$'
-                   r'|^/oak/(rgb|stereo)/image_raw$'
+                   r'|^/oak/rgb/image_raw$'
                    r'|^/oak/(rgb|stereo)/image_raw/(compressedDepth|theora|zstd|ffmpeg).*$'
                    r'|^/oak/stereo/image_raw/compressed$'
                    r'|^/global_costmap/costmap.*$|^/map$')
