@@ -96,7 +96,7 @@ class OakScan(Node):
     def on_depth(self, msg):
         self.last_depth = time.monotonic()
         now = self.last_depth
-        if now - self.last_proc < 0.09:  # en fazla ~10 Hz
+        if now - self.last_proc < 0.05:  # en fazla ~20 Hz (15 fps derinligin her karesi)
             return
         self.last_proc = now
         if self.K is None:
