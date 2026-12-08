@@ -444,7 +444,9 @@ class WebBridgeNode(Node):
                    r'|^/oak/rgb/image_raw$'
                    r'|^/oak/(rgb|stereo)/image_raw/(compressedDepth|theora|zstd|ffmpeg).*$'
                    r'|^/oak/stereo/image_raw/compressed$'
-                   r'|^/global_costmap/costmap.*$|^/map$')
+                   r'|^/global_costmap/costmap.*$|^/map$'
+                   # canli harita: hizalanmis ham goruntu ve RTAB-Map'in buyuk harita konulari (harita zaten .db'de)
+                   r'|^/reg/.*$|^/rtabmap/(cloud_|grid_|octomap|mapData|map$|elevation).*$')
 
     def kayit_baslat(self) -> Dict[str, Any]:
         if self._kayit_proc is not None:

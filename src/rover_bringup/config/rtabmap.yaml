@@ -1,0 +1,26 @@
+# RTAB-Map: OAK RGB-D + teker/IMU odometrisi (odom->base_link TF) ile harita.
+# Kendi cercevesi rtab_map -> odom: GPS EKF'nin map -> odom'u ile cakismaz (yalniz izleme/harita modu).
+# Ciktilari /rtabmap/* altinda: Nav2'nin kullandigi /map'e dokunmaz.
+/**:
+  ros__parameters:
+    frame_id: base_link
+    odom_frame_id: odom
+    map_frame_id: rtab_map
+    publish_tf: true
+    subscribe_depth: true
+    subscribe_rgb: true
+    approx_sync: false
+    queue_size: 10
+    wait_for_transform: 0.3
+    "Rtabmap/DetectionRate": "2"
+    "RGBD/LinearUpdate": "0.1"
+    "RGBD/AngularUpdate": "0.1"
+    "Grid/FromDepth": "true"
+    "Grid/RangeMax": "5.0"
+    "Grid/MaxObstacleHeight": "1.2"
+    "Grid/MaxGroundHeight": "0.05"
+    "Grid/3D": "false"
+    "Grid/RayTracing": "true"
+    "Reg/Force3DoF": "true"
+    "Mem/IncrementalMemory": "true"
+    "Vis/MinInliers": "12"
