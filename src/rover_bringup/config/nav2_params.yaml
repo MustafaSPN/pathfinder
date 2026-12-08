@@ -133,7 +133,7 @@ global_costmap:
       track_unknown_space: false
       rolling_window: false
       always_send_full_costmap: true
-      footprint: "[[0.43, 0.29], [0.43, -0.29], [-0.43, -0.29], [-0.43, 0.29]]"   # 0.85 x 0.56 m + pay
+      footprint: "[[0.50, 0.29], [0.50, -0.29], [-0.43, -0.29], [-0.43, 0.29]]"   # on: kamera kolu 0.46; arka: anten 0.425; yan: teker 0.28
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -146,6 +146,7 @@ global_costmap:
           marking: true
           inf_is_valid: true
           raytrace_max_range: 6.0
+          raytrace_min_range: 1.5   # kamera kor bolgesi (0 derece egim); 25 derece egimde ~0.9
           obstacle_max_range: 5.0
           max_obstacle_height: 2.0
           expected_update_rate: 1.0
@@ -174,7 +175,7 @@ local_costmap:
       resolution: 0.1   # engel algilama icin 0.5'ten inceltildi
       track_unknown_space: false
       always_send_full_costmap: true
-      footprint: "[[0.43, 0.29], [0.43, -0.29], [-0.43, -0.29], [-0.43, 0.29]]"   # 0.85 x 0.56 m + pay
+      footprint: "[[0.50, 0.29], [0.50, -0.29], [-0.43, -0.29], [-0.43, 0.29]]"   # on: kamera kolu 0.46; arka: anten 0.425; yan: teker 0.28
       plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -187,6 +188,7 @@ local_costmap:
           marking: true
           inf_is_valid: true
           raytrace_max_range: 6.0
+          raytrace_min_range: 1.5   # kamera kor bolgesi (0 derece egim); 25 derece egimde ~0.9
           obstacle_max_range: 5.0
           max_obstacle_height: 2.0
           expected_update_rate: 1.0
@@ -294,14 +296,14 @@ collision_monitor:
     PolygonStop:
       type: "polygon"
       # govde on yuzu x=0.43; 0.6 m onu + yanlarda 5 cm pay
-      points: [1.03, 0.34, 1.03, -0.34, 0.43, -0.34, 0.43, 0.34]
+      points: [1.10, 0.34, 1.10, -0.34, 0.50, -0.34, 0.50, 0.34]
       action_type: "stop"
       max_points: 3
       visualize: true
       polygon_pub_topic: "polygon_stop"
     PolygonSlow:
       type: "polygon"
-      points: [1.63, 0.45, 1.63, -0.45, 0.43, -0.45, 0.43, 0.45]
+      points: [1.70, 0.45, 1.70, -0.45, 0.50, -0.45, 0.50, 0.45]
       action_type: "slowdown"
       max_points: 3
       slowdown_ratio: 0.5

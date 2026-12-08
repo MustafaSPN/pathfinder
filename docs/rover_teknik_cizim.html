@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rover Teknik Çizim</title>
+<style>
+  :root { --ink:#1d2433; --mut:#6b7280; --line:#cfd6e0; --bg:#fafbfc; --box:#ffffff; --cam:#2563eb; --ant:#d97706; --stop:#dc2626; --slow:#f59e0b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:980px; margin:0 auto; padding:24px 20px 48px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  h2 { font-size:16px; margin:28px 0 8px; }
+  p.sub { color:var(--mut); margin:0 0 16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; }
+  svg { width:100%; height:auto; display:block; }
+  svg text { font:11px system-ui, sans-serif; fill:var(--ink); }
+  svg .dim { stroke:#374151; stroke-width:1; fill:none; }
+  svg .ext { stroke:#9ca3af; stroke-width:.7; stroke-dasharray:2 2; }
+  svg .t-mut { fill:var(--mut); }
+  table { border-collapse:collapse; width:100%; background:#fff; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:#f3f4f6; font-weight:600; }
+  td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; }
+  .verilen { background:#dcfce7; color:#166534; }
+  .tahmin { background:#fef3c7; color:#92400e; }
+  .secim { background:#dbeafe; color:#1e40af; }
+  .legend { display:flex; gap:16px; flex-wrap:wrap; color:var(--mut); font-size:12px; margin-top:8px; }
+  .legend i { display:inline-block; width:14px; height:10px; margin-right:5px; vertical-align:-1px; border-radius:2px; }
+  .note { background:#eff6ff; border-left:3px solid var(--cam); padding:10px 12px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Rover teknik çizim (2D)</h1>
+<p class="sub">Ölçüler cm. Eksenler: x ileri (sürüş yönü), y sol, z yukarı. Orijin base_link, yani kutu merkezi, yerden 13.1 cm yukarıda.</p>
+
+<h2>Üstten görünüş</h2>
+<div class="card">
+<svg viewBox="0 0 800 430" role="img" aria-label="Rover üstten görünüş">
+  <!-- güvenlik bölgeleri -->
+  <rect x="375" y="65" width="360" height="270" fill="#fef3c7" fill-opacity=".45" stroke="var(--slow)" stroke-dasharray="5 3"/>
+  <rect x="375" y="98" width="180" height="204" fill="#fee2e2" fill-opacity=".6" stroke="var(--stop)" stroke-dasharray="5 3"/>
+  <text x="640" y="80" class="t-mut">yavaşla 0.50–1.70 m</text>
+  <text x="470" y="114" class="t-mut">dur 0.50–1.10 m</text>
+  <!-- kamera görüş konisi (HFOV ~78°) -->
+  <path d="M363 230 L567 65 M363 230 L492 335" stroke="var(--cam)" stroke-width="1" stroke-dasharray="3 3" fill="none"/>
+  <!-- zemin kör sınırı -->
+  <line x1="496.5" y1="140" x2="496.5" y2="320" stroke="var(--cam)" stroke-width="1.5"/>
+  <text x="500" y="318" fill="var(--cam)">25° eğik: zemin 0.90 m'den görülür</text>
+  <line x1="696" y1="140" x2="696" y2="320" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 3"/>
+  <text x="626" y="150" class="t-mut">0°: 1.57 m</text>
+  <!-- footprint -->
+  <rect x="96" y="113" width="279" height="174" fill="none" stroke="#6b7280" stroke-dasharray="4 3"/>
+  <text x="100" y="108" class="t-mut">footprint (nav2)</text>
+  <!-- tekerler -->
+  <rect x="160.2" y="116" width="57.6" height="27" rx="4" fill="#374151"/>
+  <rect x="232.2" y="116" width="57.6" height="27" rx="4" fill="#374151"/>
+  <rect x="160.2" y="257" width="57.6" height="27" rx="4" fill="#374151"/>
+  <rect x="232.2" y="257" width="57.6" height="27" rx="4" fill="#374151"/>
+  <!-- kutu -->
+  <rect x="150" y="140" width="150" height="120" fill="var(--box)" stroke="var(--ink)" stroke-width="1.5"/>
+  <!-- anten çubuğu + antenler -->
+  <line x1="111" y1="200" x2="339" y2="200" stroke="#9ca3af" stroke-width="3"/>
+  <circle cx="111" cy="200" r="13.5" fill="var(--ant)"/>
+  <circle cx="339" cy="200" r="13.5" fill="var(--ant)"/>
+  <text x="96" y="180" fill="var(--ant)">GNSS</text>
+  <text x="326" y="180" fill="var(--ant)">GNSS</text>
+  <!-- kamera kolu + kamera -->
+  <line x1="300" y1="230" x2="358" y2="230" stroke="#6b7280" stroke-width="3"/>
+  <rect x="356" y="213.5" width="10" height="33" fill="var(--cam)"/>
+  <text x="372" y="244" fill="var(--cam)">OAK</text>
+  <!-- merkez -->
+  <path d="M219 200 h12 M225 194 v12" stroke="var(--stop)" stroke-width="1.2"/>
+  <!-- yön oku -->
+  <path d="M610 395 h60" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ok)"/>
+  <text x="610" y="388">ileri (x)</text>
+  <defs><marker id="ok" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="var(--ink)"/></marker></defs>
+
+  <!-- ölçü: anten 85 -->
+  <line class="ext" x1="97.5" y1="200" x2="97.5" y2="26"/><line class="ext" x1="352.5" y1="200" x2="352.5" y2="26"/>
+  <path class="dim" d="M97.5 32 H352.5 M97.5 27 v10 M352.5 27 v10"/>
+  <text x="200" y="26">85 anten dıştan dışa</text>
+  <!-- ölçü: kutu 50 -->
+  <line class="ext" x1="150" y1="260" x2="150" y2="372"/><line class="ext" x1="300" y1="260" x2="300" y2="372"/>
+  <path class="dim" d="M150 366 H300 M150 361 v10 M300 361 v10"/>
+  <text x="211" y="360">50</text>
+  <!-- ölçü: kamera x -->
+  <line class="ext" x1="225" y1="206" x2="225" y2="402"/><line class="ext" x1="363" y1="246" x2="363" y2="402"/>
+  <path class="dim" d="M225 396 H363 M225 391 v10 M363 391 v10"/>
+  <text x="246" y="414">≈46 merkez→lens (tahmini)</text>
+  <!-- ölçü: kutu 40 -->
+  <line class="ext" x1="150" y1="140" x2="62" y2="140"/><line class="ext" x1="150" y1="260" x2="62" y2="260"/>
+  <path class="dim" d="M68 140 V260 M63 140 h10 M63 260 h10"/>
+  <text x="74" y="236">40</text>
+  <!-- ölçü: teker 56 -->
+  <line class="ext" x1="160" y1="116" x2="32" y2="116"/><line class="ext" x1="160" y1="284" x2="32" y2="284"/>
+  <path class="dim" d="M38 116 V284 M33 116 h10 M33 284 h10"/>
+  <text x="14" y="204">56</text>
+  <!-- ölçü: kamera 10 cm kenardan -->
+  <line class="ext" x1="300" y1="260" x2="420" y2="260"/><line class="ext" x1="366" y1="230" x2="420" y2="230"/>
+  <path class="dim" d="M414 230 V260 M409 230 h10 M409 260 h10"/>
+  <text x="420" y="249">10</text>
+</svg>
+<div class="legend">
+  <span><i style="background:var(--cam)"></i>kamera ve görüş sınırları</span>
+  <span><i style="background:var(--ant)"></i>GNSS antenleri</span>
+  <span><i style="background:#fee2e2;border:1px dashed var(--stop)"></i>collision monitor: dur</span>
+  <span><i style="background:#fef3c7;border:1px dashed var(--slow)"></i>collision monitor: yavaşla</span>
+</div>
+</div>
+
+<h2>Yandan görünüş (sağ yan) ve kamera eğimi</h2>
+<div class="card">
+<svg viewBox="0 0 800 420" role="img" aria-label="Rover yandan görünüş ve kamera görüş alanı">
+  <!-- 25° görüş alanı dolgusu -->
+  <path d="M363 186 L496.5 360 L790 360 L790 167.4 Z" fill="var(--cam)" fill-opacity=".09"/>
+  <!-- 0° ışınlar -->
+  <path d="M363 186 L697 360 M363 186 L682 20" stroke="#9ca3af" stroke-width="1" stroke-dasharray="6 3" fill="none"/>
+  <text x="600" y="110" class="t-mut">0° (şu an): üst ışın +27.5°</text>
+  <!-- 25° ışınlar -->
+  <path d="M363 186 L496.5 360 M363 186 L790 167.4" stroke="var(--cam)" stroke-width="1.4" fill="none"/>
+  <path d="M363 186 L736 360" stroke="var(--cam)" stroke-width="1" stroke-dasharray="2 3" fill="none"/>
+  <text x="640" y="160" fill="var(--cam)">üst ışın +2.5°</text>
+  <text x="650" y="330" fill="var(--cam)">eksen yere 1.24 m'de</text>
+  <!-- zemin -->
+  <line x1="10" y1="360" x2="790" y2="360" stroke="var(--ink)" stroke-width="1.5"/>
+  <!-- kör bölgeler -->
+  <line x1="375" y1="363" x2="496.5" y2="363" stroke="var(--cam)" stroke-width="5"/>
+  <line x1="496.5" y1="371" x2="697" y2="371" stroke="#9ca3af" stroke-width="5"/>
+  <text x="380" y="388" fill="var(--cam)">25°: kör 0.40 m</text>
+  <text x="560" y="388" class="t-mut">0°: kör toplam 1.07 m</text>
+  <!-- tekerler -->
+  <circle cx="189" cy="331.2" r="28.8" fill="#374151"/><circle cx="261" cy="331.2" r="28.8" fill="#374151"/>
+  <circle cx="189" cy="331.2" r="4" fill="#9ca3af"/><circle cx="261" cy="331.2" r="4" fill="#9ca3af"/>
+  <!-- kutu (yükseklik ölçülmedi) -->
+  <rect x="150" y="270" width="150" height="72" fill="var(--box)" stroke="var(--ink)" stroke-width="1.5"/>
+  <text x="162" y="300" class="t-mut">kutu yüksekliği</text>
+  <text x="162" y="314" class="t-mut">ölçülmedi</text>
+  <!-- antenler -->
+  <line x1="111" y1="270" x2="339" y2="270" stroke="#9ca3af" stroke-width="3"/>
+  <rect x="97.5" y="258" width="27" height="12" rx="3" fill="var(--ant)"/>
+  <rect x="325.5" y="258" width="27" height="12" rx="3" fill="var(--ant)"/>
+  <!-- kamera direği -->
+  <path d="M300 300 H350 V196" stroke="#6b7280" stroke-width="4" fill="none"/>
+  <g transform="rotate(25 363 186)"><rect x="351" y="178" width="14" height="16" rx="2" fill="var(--cam)"/></g>
+  <circle cx="363" cy="186" r="2.5" fill="#fff" stroke="var(--cam)"/>
+  <!-- base_link -->
+  <path d="M219 320.7 h12 M225 314.7 v12" stroke="var(--stop)" stroke-width="1.2"/>
+  <text x="236" y="318" fill="var(--stop)">base_link 13.1</text>
+
+  <!-- ölçü: kamera 58 -->
+  <line class="ext" x1="366" y1="186" x2="438" y2="186"/>
+  <path class="dim" d="M432 186 V360 M427 186 h10"/>
+  <text x="438" y="250">58 lens</text>
+  <!-- ölçü: anten 30/34 -->
+  <line class="ext" x1="97" y1="258" x2="48" y2="258"/><line class="ext" x1="97" y1="270" x2="72" y2="270"/>
+  <path class="dim" d="M54 258 V360 M49 258 h10 M78 270 V360 M73 270 h10"/>
+  <text x="14" y="250">34 üst</text>
+  <text x="82" y="300">30 alt</text>
+  <!-- ölçü: teker -->
+  <text x="160" y="406" class="t-mut">teker Ø19.2 (ayardaki yarıçap 9.6)</text>
+</svg>
+</div>
+
+<h2>Kamera eğimi: 25° aşağı</h2>
+<div class="note">
+  <p style="margin:0 0 6px">Dikey görüş açısı yaklaşık 55° (±27.5°). Lens yerden 58 cm yukarıda.</p>
+  <ul style="margin:0;padding-left:18px">
+    <li><b>0° (şu an):</b> alt ışın yere lensin 1.11 m önünde değiyor. Robot merkezinden 1.57 m'ye kadar zemin ve alçak engeller görünmüyor. Üst yarı tavanı görüyor, bu derinlik boşa gidiyor.</li>
+    <li><b>25° aşağı:</b> zemin lensin 0.45 m önünden, merkezden 0.90 m'den itibaren görünüyor. Kör bölge 1.07 m'den 0.40 m'ye iniyor.</li>
+    <li>Üst ışın ufkun 2.5° üstünde kalıyor. 60 cm yüksekliğindeki bir çıkıntı 0.45 m'den itibaren görünür. Robotun en yüksek noktası kamera (yaklaşık 60 cm) olduğu için çarpabileceği her şey görüş alanında kalıyor.</li>
+    <li>Zemin modeli için de daha iyi: karenin büyük kısmı zemin olur, ufuk çizgisi yine kadrajda kalır.</li>
+    <li>Daha fazla eğmek (30° ve üstü) ufku kadrajdan çıkarır. Uzak engeller ve yüksek çıkıntılar kaybolur.</li>
+  </ul>
+  <p style="margin:8px 0 0">Ayar için: kameranın orta ekseni yere, <b>lensin 1.24 m önünde</b> değmeli. Taktıktan sonra gerçek açı derinlikten zemin düzlemi oturtularak ölçülecek ve <code>cam_pitch</code> o değere ayarlanacak.</p>
+</div>
+
+<h2>Ölçü tablosu</h2>
+<table>
+  <tr><th>Parça</th><th>Değer</th><th>Kaynak</th><th>Ayarda</th></tr>
+  <tr><td>Kutu (beyaz)</td><td class="num">50 × 40 cm</td><td><span class="tag verilen">verilen</span></td><td>x ±0.25, y ±0.20</td></tr>
+  <tr><td>Tekerler dıştan dışa</td><td class="num">56 cm</td><td><span class="tag verilen">verilen</span></td><td>footprint y ±0.29 (+1 cm pay)</td></tr>
+  <tr><td>Antenler dıştan dışa</td><td class="num">85 cm, merkez hattında</td><td><span class="tag verilen">verilen</span></td><td>footprint arka −0.43</td></tr>
+  <tr><td>Anten yüksekliği</td><td class="num">alt 30, üst 34 cm</td><td><span class="tag verilen">verilen</span></td><td>—</td></tr>
+  <tr><td>Anten merkezleri</td><td class="num">±38 cm</td><td><span class="tag tahmin">tahmini</span> (anten Ø ≈ 9 cm)</td><td>—</td></tr>
+  <tr><td>Kamera lens yüksekliği</td><td class="num">58 cm</td><td><span class="tag verilen">verilen</span></td><td>cam_pos_z 0.449 (58 − 13.1)</td></tr>
+  <tr><td>Kamera yanal konum</td><td class="num">kenardan 10 cm içeride</td><td><span class="tag verilen">verilen</span> (taraf: robotun sağı, teyit edilecek)</td><td>cam_pos_y −0.10</td></tr>
+  <tr><td>Kamera ileri konum</td><td class="num">merkezden ≈46 cm</td><td><span class="tag tahmin">fotoğraftan tahmini</span></td><td>cam_pos_x 0.46, footprint ön 0.50</td></tr>
+  <tr><td>Kamera eğimi</td><td class="num">25° aşağı</td><td><span class="tag secim">seçim</span></td><td>cam_pitch 0.0 → takılınca ölçülüp girilecek</td></tr>
+  <tr><td>Teker çapı</td><td class="num">19.2 cm</td><td>mevcut ayar</td><td>base_link yerden 13.1</td></tr>
+  <tr><td>Kutu yüksekliği, dingil mesafesi</td><td class="num">—</td><td><span class="tag tahmin">ölçülmedi</span></td><td>çizimde temsili</td></tr>
+</table>
+</main>
+</body>
+</html>
