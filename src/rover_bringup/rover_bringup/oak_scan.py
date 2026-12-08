@@ -14,7 +14,7 @@ Kamera dilimi gorduyse ama engel yoksa menzil = inf (Nav2 orayi temizler);
 gormedigi dilimler NaN (bilgi yok, temizlenmez).
 
 Derinlik 'stale_timeout' saniyedir gelmiyorsa /cmd_vel_algi'ya sifir hiz basar.
-twist_mux'ta Nav2'nin ustunde, joystick/telefonun altinda: kamera susarsa otonom
+twist_mux'ta Nav2'nin ustunde, joystick'in altinda: kamera susarsa otonom
 surus durur, elle surus calisir.
 """
 import math

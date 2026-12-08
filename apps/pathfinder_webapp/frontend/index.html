@@ -1,2388 +1,572 @@
 <!doctype html>
 <html lang="tr">
-
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Pathfinder Operatör Paneli</title>
-
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
-  <style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Pathfinder</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --ink: #111827; --mut: #6b7280; --line: #e5e7eb; --soft: #f3f4f6;
+    --acc: #2563eb; --ok: #16a34a; --warn: #d97706; --bad: #dc2626;
+    --ok-bg: #dcfce7; --warn-bg: #fef3c7; --bad-bg: #fee2e2;
+    --r: 10px; --bar-h: 56px;
+  }
+  @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0a0d12;
-      --panel: #0f141b;
-      --card: #121821;
-      --border: #222c39;
-      --text: #e6edf3;
-      --muted: #8b98a5;
-      --good: #22c55e;
-      --warn: #f59e0b;
-      --bad: #ef4444;
-      --accent: #60a5fa;
-      --accent2: #7c3aed;
-      --shadow: 0 10px 35px rgba(0, 0, 0, .45);
-      --radius: 10px;
-      --radius2: 8px;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    html,
-    body {
-      height: 100%;
-    }
-
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
-      -webkit-font-smoothing: antialiased;
-      overflow: hidden;
-    }
-
-    /* Layout */
-    .app {
-      height: 100vh;
-      display: grid;
-      grid-template-columns: 420px 1fr;
-      gap: 14px;
-      padding: 14px;
-    }
-
-    .sidebar {
-      background: linear-gradient(180deg, rgba(17, 26, 37, .9), rgba(13, 19, 27, .9));
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      /* allow the whole left column (header + body) to scroll together */
-      overflow: auto;
-      -webkit-overflow-scrolling: touch;
-      display: flex;
-      flex-direction: column;
-      min-width: 360px;
-      /* ensure the sidebar doesn't grow taller than viewport */
-      max-height: 100vh;
-    }
-
-    .side-header {
-      padding: 14px 14px 10px 14px;
-      border-bottom: 1px solid var(--border);
-      background: rgba(15, 22, 32, 0.75);
-      backdrop-filter: blur(10px);
-      /* keep header spacing consistent */
-      flex: 0 0 auto;
-    }
-
-    .title-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .brand-badge {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: var(--accent);
-      color: #0a0d12;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      letter-spacing: .5px;
-    }
-
-    .brand h1 {
-      margin: 0;
-      font-size: 15px;
-      line-height: 1.1;
-      letter-spacing: 0.2px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .brand .sub {
-      margin: 2px 0 0 0;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .conn-pill {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 10px;
-      border: 1px solid var(--border);
-      background: rgba(17, 26, 37, 0.6);
-      border-radius: 999px;
-      font-size: 12px;
-      color: var(--muted);
-      user-select: none;
-      white-space: nowrap;
-    }
-
-    .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 999px;
-      background: var(--warn);
-      box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.18);
-    }
-
-    .dot.ok {
-      background: var(--good);
-      box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.18);
-    }
-
-    .dot.bad {
-      background: var(--bad);
-      box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.16);
-    }
-
-
-    /* --- Saha durum karti (2026-12-02) --- */
-    .saha-card { position: sticky; top: 0; z-index: 20; }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-    .chip { font: 600 11.5px ui-sans-serif, system-ui; padding: 4px 8px; border-radius: 999px;
-            border: 1px solid var(--border); background: rgba(255,255,255,0.04); color: var(--text); white-space: nowrap; }
-    .chip b { font-weight: 800; }
-    .chip.ok { border-color: rgba(34,197,94,.55); background: rgba(34,197,94,.12); }
-    .chip.warn { border-color: rgba(245,158,11,.6); background: rgba(245,158,11,.14); }
-    .chip.bad { border-color: rgba(239,68,68,.7); background: rgba(239,68,68,.18); }
-    .kayit-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-    .kayit-row button { flex: 0 0 auto; }
-    .btn-kayit.on { background: rgba(239,68,68,.9); color: #fff; border-color: transparent; }
-    .gorev-ozet { margin-top: 8px; font: 600 12px ui-monospace, Menlo, monospace; color: var(--muted); }
-    .mod-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12.5px; }
-    .mod-row select { flex: 1; }
-
-    /* --- STOP durumu (2026-12-02) --- */
-    .stop-banner { display: none; margin-top: 10px; padding: 10px 12px; border-radius: 8px;
-      border: 1px solid rgba(239,68,68,.7); background: rgba(239,68,68,.14); }
-    .stop-banner b { color: #fca5a5; letter-spacing: .5px; }
-    .stop-banner .hint { margin-top: 4px; }
-    .stop-banner .btn-resume { margin-top: 8px; }
-    .saha-card.stopped { border-color: rgba(239,68,68,.8); }
-    .saha-card.stopped .stop-banner { display: block; }
-    .durum-pill { font: 700 11px ui-monospace, Menlo, monospace; padding: 3px 8px; border-radius: 999px;
-      border: 1px solid var(--border); color: var(--text); text-transform: none; letter-spacing: 0; }
-    .durum-pill.ok { border-color: rgba(34,197,94,.6); color: #86efac; }
-    .durum-pill.warn { border-color: rgba(245,158,11,.6); color: #fcd34d; }
-    .durum-pill.bad { border-color: rgba(239,68,68,.7); color: #fca5a5; }
-    .gorev-ozet.aktif { color: var(--text); }
-    .gorev-ozet.bitti-ok { color: #86efac; }
-    .gorev-ozet.bitti-bad { color: #fca5a5; }
-
-    .side-body {
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      /* allow the body to expand inside the scrolling sidebar */
-      flex: 1 1 auto;
-      overflow: visible;
-    }
-
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius2);
-      overflow: hidden;
-    }
-
-    .card .card-h {
-      padding: 10px 12px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      border-bottom: 1px solid var(--border);
-      background: rgba(15, 24, 34, 0.7);
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: .6px;
-      user-select: none;
-    }
-
-    .card .card-b {
-      padding: 12px;
-    }
-
-    .card-b.scroll {
-      overflow: auto;
-    }
-
-    /* Collapsible cards */
-    .card.collapsible .card-h {
-      cursor: pointer;
-    }
-
-    .chev {
-      display: inline-block;
-      transition: transform .15s ease;
-      color: var(--muted);
-    }
-
-    .card.collapsible.collapsed .chev {
-      transform: rotate(-90deg);
-    }
-
-    .card.collapsible.collapsed .card-b {
-      display: none;
-    }
-
-    .grid2 {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-
-    .metric {
-      background: rgba(13, 19, 27, 0.7);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 10px;
-    }
-
-    .metric .k {
-      font-size: 11px;
-      color: var(--muted);
-      letter-spacing: .2px;
-    }
-
-    .metric .v {
-      margin-top: 4px;
-      font-size: 16px;
-      font-weight: 700;
-    }
-
-    .metric .u {
-      font-size: 11px;
-      color: var(--muted);
-      margin-left: 6px;
-      font-weight: 600;
-    }
-
-    .btn-row {
-      display: flex;
-      gap: 10px;
-    }
-
-    /* YENİ EKLENEN CSS */
-    .check-container {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: var(--muted);
-      cursor: pointer;
-      margin-left: auto;
-      /* En sağa iter */
-      user-select: none;
-    }
-
-    .check-container:hover {
-      color: var(--text);
-    }
-
-    .check-container input {
-      cursor: pointer;
-      accent-color: var(--accent);
-      /* Temanızdaki mavi renk */
-      width: 14px;
-      height: 14px;
-    }
-
-    button {
-      border: 1px solid var(--border);
-      background: rgba(17, 26, 37, 0.75);
-      color: var(--text);
-      padding: 10px 12px;
-      border-radius: 12px;
-      cursor: pointer;
-      font-weight: 650;
-      letter-spacing: .2px;
-      transition: transform .06s ease, background .15s ease, border-color .15s ease;
-    }
-
-    button:hover {
-      background: rgba(23, 36, 52, 0.8);
-      border-color: rgba(96, 165, 250, 0.35);
-    }
-
-    button:active {
-      transform: translateY(1px);
-    }
-
-    .btn-primary {
-      border-color: rgba(96, 165, 250, 0.35);
-      background: linear-gradient(135deg, rgba(96, 165, 250, 0.25), rgba(124, 58, 237, 0.18));
-    }
-
-    .btn-ghost {
-      background: rgba(13, 19, 27, 0.6);
-    }
-
-    .btn-stop {
-      border: none;
-      background: linear-gradient(135deg, rgba(239, 68, 68, 0.95), rgba(185, 28, 28, 0.95));
-      height: 58px;
-      font-size: 19px;
-      font-weight: 800;
-      letter-spacing: 1.5px;
-      width: 100%;
-    }
-
-    .btn-stop:hover {
-      filter: brightness(1.03);
-    }
-
-    /* Resume style (green) used when STOPPED state is active */
-    .btn-resume {
-      border: none;
-      background: linear-gradient(135deg, rgba(34, 197, 94, 0.95), rgba(16, 185, 129, 0.95));
-      height: 44px;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: .4px;
-      width: 100%;
-      color: white;
-    }
-
-    .btn-resume:hover {
-      filter: brightness(1.03);
-    }
-
-    textarea {
-      width: 100%;
-      min-height: 120px;
-      resize: vertical;
-      padding: 10px 12px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: rgba(13, 19, 27, 0.7);
-      color: var(--text);
-      outline: none;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      line-height: 1.45;
-    }
-
-    textarea:focus {
-      border-color: rgba(96, 165, 250, 0.45);
-      box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.12);
-    }
-
-    .hint {
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.35;
-    }
-
-    .hint code {
-      color: #cbd5e1;
-      background: rgba(15, 24, 34, 0.8);
-      padding: 2px 6px;
-      border-radius: 8px;
-      border: 1px solid rgba(31, 42, 56, .8);
-    }
-
-    .logs {
-      height: 180px;
-      overflow: auto;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: rgba(13, 19, 27, 0.7);
-      padding: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      line-height: 1.4;
-      color: #cbd5e1;
-    }
-
-    .log-line {
-      margin: 0 0 6px 0;
-      white-space: pre-wrap;
-    }
-
-    .lvl-I {
-      color: #cbd5e1;
-    }
-
-    .lvl-W {
-      color: #fbbf24;
-    }
-
-    .lvl-E {
-      color: #f87171;
-    }
-
-    .lvl-S {
-      color: #fb7185;
-      font-weight: 800;
-    }
-
-    /* Waypoint DnD list (scrollable inside its own box) */
-    .wp-list {
-      margin-top: 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      max-height: 220px;
-      overflow-y: auto;
-      padding-right: 6px;
-    }
-
-    .wp-list::-webkit-scrollbar {
-      width: 8px;
-    }
-
-    .wp-list::-webkit-scrollbar-track {
-      background: rgba(13, 19, 27, 0.35);
-      border-radius: 999px;
-    }
-
-    .wp-list::-webkit-scrollbar-thumb {
-      background: rgba(96, 165, 250, 0.25);
-      border: 1px solid rgba(31, 42, 56, 0.9);
-      border-radius: 999px;
-    }
-
-    .wp-list::-webkit-scrollbar-thumb:hover {
-      background: rgba(96, 165, 250, 0.35);
-    }
-
-    .wp-item {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 10px 10px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: rgba(13, 19, 27, 0.65);
-      cursor: grab;
-      user-select: none;
-    }
-
-    .wp-item:active {
-      cursor: grabbing;
-    }
-
-    .wp-handle {
-      width: 28px;
-      height: 28px;
-      border-radius: 10px;
-      border: 1px solid rgba(96, 165, 250, 0.35);
-      background: rgba(96, 165, 250, 0.10);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--muted);
-      font-size: 14px;
-      flex: 0 0 auto;
-    }
-
-    .wp-text {
-      flex: 1;
-      min-width: 0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      color: #cbd5e1;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .wp-badge {
-      font-size: 12px;
-      color: var(--muted);
-      flex: 0 0 auto;
-    }
-
-    .wp-del {
-      border: 1px solid rgba(239, 68, 68, 0.35);
-      background: rgba(239, 68, 68, 0.10);
-      color: #fecaca;
-      padding: 8px 10px;
-      border-radius: 12px;
-      cursor: pointer;
-      flex: 0 0 auto;
-    }
-
-    .wp-del:hover {
-      filter: brightness(1.05);
-    }
-
-    .wp-drop {
-      outline: 2px dashed rgba(96, 165, 250, 0.55);
-      outline-offset: 3px;
-    }
-
-    /* Map panel */
-    .map-wrap {
-      position: relative;
-      background: rgba(13, 19, 27, 0.6);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-      box-shadow: var(--shadow);
-    }
-
-    #map {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      width: auto;
-      height: auto;
-      z-index: 1;
-      /* Haritanın her zaman zeminde olduğundan emin olalım */
-    }
-
-    .map-overlay {
-      position: absolute;
-      left: 14px;
-      top: 14px;
-      display: flex;
-      gap: 10px;
-      z-index: 1000;
-      pointer-events: none;
-    }
-
-    .overlay-pill {
-      pointer-events: none;
-      padding: 10px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(15, 22, 32, 0.75);
-      backdrop-filter: blur(10px);
-      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.25);
-      font-size: 12px;
-      color: var(--muted);
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .overlay-pill b {
-      color: var(--text);
-      font-weight: 800;
-    }
-
-    /* --- Custom Checkbox Style --- */
-    /* --- Auto Follow Buton/Checkbox Tasarımı --- */
-    .check-btn-wrapper {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      /* Mevcut butonlarınızla aynı yükseklik ve hissi vermek için: */
-      padding: 8px 12px;
-      background: rgba(13, 19, 27, 0.6);
-      /* btn-ghost ile aynı taban */
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      /* Temadaki radius değeri */
-      cursor: pointer;
-      transition: all 0.2s ease;
-      user-select: none;
-      margin-left: auto;
-      /* En sağa yasla */
-    }
-
-    .check-btn-wrapper:hover {
-      background: rgba(23, 36, 52, 0.8);
-      border-color: rgba(96, 165, 250, 0.35);
-    }
-
-    /* Kutu SEÇİLİ olduğunda (Glow Efekti) */
-    .check-btn-wrapper:has(input:checked) {
-      background: rgba(96, 165, 250, 0.15);
-      /* Hafif mavi zemin */
-      border-color: var(--accent);
-      /* Mavi çerçeve */
-      box-shadow: 0 0 15px rgba(96, 165, 250, 0.2);
-      /* Dışarı taşan parlama */
-    }
-
-    /* Gizli Input */
-    .check-btn-wrapper input {
-      display: none;
-      /* Standart kutuyu tamamen gizle */
-    }
-
-    /* Kendi Çizdiğimiz Kutu (Mavi Kare) */
-    .custom-box {
-      width: 16px;
-      height: 16px;
-      border: 1px solid var(--muted);
-      border-radius: 4px;
-      position: relative;
-      transition: all 0.2s;
-      background: rgba(0, 0, 0, 0.3);
-    }
-
-    /* Seçilince Kutunun İçi */
-    .check-btn-wrapper input:checked~.custom-box {
-      background: var(--accent);
-      border-color: var(--accent);
-      box-shadow: 0 0 5px var(--accent);
-    }
-
-    /* Tik İşareti (CSS ile çizim) */
-    .custom-box::after {
-      content: '';
-      position: absolute;
-      left: 5px;
-      top: 1px;
-      width: 4px;
-      height: 9px;
-      border: solid white;
-      border-width: 0 2px 2px 0;
-      transform: rotate(45deg) scale(0);
-      transition: transform 0.2s cubic-bezier(0.4, 0.0, 0.2, 1);
-    }
-
-    .check-btn-wrapper input:checked~.custom-box::after {
-      transform: rotate(45deg) scale(1);
-    }
-
-    /* Yazı Stili */
-    .check-label {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--muted);
-      letter-spacing: 0.3px;
-    }
-
-    .check-btn-wrapper input:checked~.check-label {
-      color: var(--text);
-      /* Seçiliyken yazı beyazlaşsın */
-    }
-
-    /* ─── Mode Toggle ─── */
-    .mode-toggle {
-      display: flex;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      overflow: hidden;
-      background: rgba(13, 19, 27, 0.7);
-    }
-
-    .mode-toggle .mode-btn {
-      flex: 1;
-      padding: 10px 0;
-      text-align: center;
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: .3px;
-      cursor: pointer;
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      transition: background .2s, color .2s, box-shadow .2s;
-      border-radius: 0;
-    }
-
-    .mode-toggle .mode-btn:hover {
-      background: rgba(23, 36, 52, 0.5);
-    }
-
-    .mode-toggle .mode-btn.active {
-      background: linear-gradient(135deg, rgba(96, 165, 250, 0.3), rgba(124, 58, 237, 0.2));
-      color: var(--text);
-      box-shadow: 0 0 18px rgba(96, 165, 250, 0.15);
-    }
-
-    /* ─── Joystick ─── */
-    .joy-wrap {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 14px;
-    }
-
-    .joy-base {
-      position: relative;
-      width: 160px;
-      height: 160px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(13, 19, 27, 0.9) 0%, rgba(17, 26, 37, 0.95) 100%);
-      border: 2px solid var(--border);
-      box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.4), 0 8px 25px rgba(0, 0, 0, 0.3);
-      touch-action: none;
-      user-select: none;
-    }
-
-    .joy-crosshair {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      width: 60%;
-      height: 60%;
-      transform: translate(-50%, -50%);
-      pointer-events: none;
-    }
-
-    .joy-crosshair::before,
-    .joy-crosshair::after {
-      content: '';
-      position: absolute;
-      background: rgba(96, 165, 250, 0.12);
-      border-radius: 2px;
-    }
-
-    .joy-crosshair::before {
-      left: 50%;
-      top: 0;
-      width: 1px;
-      height: 100%;
-      transform: translateX(-50%);
-    }
-
-    .joy-crosshair::after {
-      top: 50%;
-      left: 0;
-      height: 1px;
-      width: 100%;
-      transform: translateY(-50%);
-    }
-
-    .joy-knob {
-      position: absolute;
-      width: 50px;
-      height: 50px;
-      border-radius: 50%;
-      background: radial-gradient(circle at 35% 35%, rgba(96, 165, 250, 0.7), rgba(96, 165, 250, 0.35));
-      border: 2px solid rgba(96, 165, 250, 0.6);
-      box-shadow: 0 0 18px rgba(96, 165, 250, 0.3), 0 4px 12px rgba(0, 0, 0, 0.4);
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      cursor: grab;
-      transition: box-shadow .15s;
-      z-index: 2;
-    }
-
-    .joy-knob.active {
-      cursor: grabbing;
-      box-shadow: 0 0 28px rgba(96, 165, 250, 0.5), 0 4px 12px rgba(0, 0, 0, 0.4);
-    }
-
-    .joy-labels {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      font-size: 10px;
-      font-weight: 700;
-      color: rgba(96, 165, 250, 0.35);
-      letter-spacing: .5px;
-    }
-
-    .joy-labels span {
-      position: absolute;
-    }
-
-    .joy-labels .jl-fwd {
-      top: 6px;
-      left: 50%;
-      transform: translateX(-50%);
-    }
-
-    .joy-labels .jl-bck {
-      bottom: 6px;
-      left: 50%;
-      transform: translateX(-50%);
-    }
-
-    .joy-labels .jl-lft {
-      left: 8px;
-      top: 50%;
-      transform: translateY(-50%);
-    }
-
-    .joy-labels .jl-rgt {
-      right: 8px;
-      top: 50%;
-      transform: translateY(-50%);
-    }
-
-    .joy-output {
-      display: flex;
-      gap: 16px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .joy-output b {
-      color: var(--text);
-    }
-
-    .speed-inputs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      width: 100%;
-    }
-
-    .speed-field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .speed-field label {
-      font-size: 11px;
-      color: var(--muted);
-      letter-spacing: .2px;
-    }
-
-    .speed-field input {
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: rgba(13, 19, 27, 0.7);
-      color: var(--text);
-      font-size: 14px;
-      font-weight: 700;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      outline: none;
-      width: 100%;
-    }
-
-    .speed-field input:focus {
-      border-color: rgba(96, 165, 250, 0.45);
-      box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.12);
-    }
-
-    /* ─── View Tabs (Map / Lidar) ─── */
-    .view-tabs {
-      position: absolute;
-      right: 14px;
-      top: 14px;
-      z-index: 1001;
-      display: flex;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(15, 22, 32, 0.85);
-      backdrop-filter: blur(10px);
-      overflow: hidden;
-      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.25);
-    }
-
-    .view-tab {
-      border: none;
-      border-radius: 0;
-      background: transparent;
-      color: var(--muted);
-      padding: 9px 16px;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: .3px;
-    }
-
-    .view-tab:hover {
-      background: rgba(23, 36, 52, 0.6);
-    }
-
-    .view-tab.active {
-      background: linear-gradient(135deg, rgba(96, 165, 250, 0.3), rgba(124, 58, 237, 0.2));
-      color: var(--text);
-    }
-
-    /* ─── Lidar view ─── */
-    #lidarView {
-      position: absolute;
-      inset: 0;
-      z-index: 2;
-      display: none;
-      background: radial-gradient(900px 700px at 50% 45%, rgba(96, 165, 250, 0.06), transparent 60%), #0a0e13;
-    }
-
-    #lidarCanvas {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-    }
-
-    .lidar-overlay {
-      position: absolute;
-      right: 14px;
-      bottom: 14px;
-      display: flex;
-      gap: 10px;
-      z-index: 3;
-      pointer-events: none;
-    }
-
-    .lidar-zoom {
-      position: absolute;
-      left: 14px;
-      bottom: 14px;
-      z-index: 3;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .lidar-zoom button {
-      width: 40px;
-      height: 40px;
-      font-size: 18px;
-      font-weight: 800;
-      padding: 0;
-    }
-
-    .lidar-cfg {
-      position: absolute;
-      left: 66px;
-      bottom: 14px;
-      z-index: 3;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: rgba(15, 22, 32, 0.85);
-      backdrop-filter: blur(10px);
-    }
-
-    .lidar-cfg label {
-      font-size: 11px;
-      color: var(--muted);
-      letter-spacing: .2px;
-    }
-
-    .lidar-cfg input {
-      width: 90px;
-      padding: 6px 8px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: rgba(13, 19, 27, 0.7);
-      color: var(--text);
-      font-size: 13px;
-      font-weight: 700;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      outline: none;
-    }
-
-    .lidar-cfg input:focus {
-      border-color: rgba(96, 165, 250, 0.45);
-    }
-
-    .leaflet-top.leaflet-left { top: 60px; }
-    /* Leaflet tweaks for dark UI (tiles remain default OSM) */
-    .leaflet-control-attribution,
-    .leaflet-control-zoom a {
-      background: rgba(15, 22, 32, 0.7) !important;
-      color: var(--muted) !important;
-      border: 1px solid var(--border) !important;
-      backdrop-filter: blur(10px);
-    }
-
-    .leaflet-control-zoom a {
-      color: var(--text) !important;
-    }
-
-    @media (max-width: 980px) {
-      .app {
-        grid-template-columns: 1fr;
-      }
-
-      .sidebar {
-        order: 2;
-      }
-
-      .map-wrap {
-        order: 1;
-        height: 52vh;
-      }
-    }
-
-    @media (max-height: 850px) {
-      textarea#wps {
-        min-height: 90px;
-      }
-    }
-    /* Klavye (WASD) gostergesi */
-    .keys { display: grid; grid-template-columns: repeat(3, 34px); gap: 6px; justify-content: center; margin-top: 10px; }
-    .keys .key { height: 34px; border: 1px solid var(--border); border-radius: 8px; display: grid; place-items: center;
-      font: 600 13px ui-monospace, monospace; color: var(--muted); background: rgba(15, 24, 34, .7); transition: all .08s; }
-    .keys .key.on { background: var(--accent); color: #0b1220; border-color: var(--accent); }
-    .keys .bos { visibility: hidden; }
-
-    /* Telefon kokpiti karti */
-    .tel-karar { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; }
-    .tel-karar .nokta { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 4px rgba(255,255,255,.06); }
-    .tel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 10px; font-size: 12px; color: var(--muted); }
-    .tel-grid b { color: #e5e7eb; font-weight: 600; }
-    .tel-neden { margin-top: 8px; font-size: 13px; min-height: 18px; }
-    .tel-btn { width: 100%; margin-top: 12px; }
-    .tel-btn.acik { background: var(--bad); border-color: var(--bad); color: #fff; }
-  </style>
+      --bg: #0b0f17; --panel: #121826; --ink: #e5e7eb; --mut: #94a3b8; --line: #1f2937; --soft: #1a2232;
+      --acc: #3b82f6; --ok-bg: #052e16; --warn-bg: #3b2506; --bad-bg: #3f0d0d;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg);
+         -webkit-tap-highlight-color: transparent; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 12px; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+  button.ghost { background: transparent; }
+  input[type=number], select { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--panel); min-width: 0; }
+
+  /* ---- ust cubuk ---- */
+  .bar { position: sticky; top: 0; z-index: 1000; display: flex; align-items: center; gap: 10px;
+         height: var(--bar-h); padding: 0 12px; padding-top: env(safe-area-inset-top);
+         background: var(--panel); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--mut); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
+  .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { display: inline-flex; gap: 5px; align-items: baseline; white-space: nowrap; padding: 4px 9px; border-radius: 999px;
+          background: var(--soft); color: var(--mut); font-size: 12px; }
+  .chip b { color: var(--ink); font-weight: 600; }
+  .chip.ok { background: var(--ok-bg); } .chip.ok b { color: var(--ok); }
+  .chip.warn { background: var(--warn-bg); } .chip.warn b { color: var(--warn); }
+  .chip.bad { background: var(--bad-bg); } .chip.bad b { color: var(--bad); }
+  .rec { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; white-space: nowrap; }
+  .rec i { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+  .rec.on { border-color: var(--bad); color: var(--bad); }
+  .rec.on i { animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .stop { background: var(--bad); border: 0; color: #fff; font-weight: 750; letter-spacing: .04em; padding: 9px 18px; border-radius: 8px; }
+  .stop:active { transform: scale(.97); }
+
+  .stopbar { display: none; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px;
+             background: var(--bad); color: #fff; font-weight: 600; }
+  .stopbar.on { display: flex; }
+  .stopbar button { background: #fff; color: var(--bad); border: 0; font-weight: 650; }
+
+  /* ---- yerlesim ---- */
+  .layout { display: grid; grid-template-columns: 1fr 380px; height: calc(100dvh - var(--bar-h)); }
+  .stopbar.on ~ .layout { height: calc(100dvh - var(--bar-h) - 48px); }
+  .mapwrap { position: relative; min-height: 0; }
+  #map { position: absolute; inset: 0; background: var(--soft); }
+  .maptools { position: absolute; top: 10px; right: 10px; z-index: 500; display: flex; flex-direction: column; gap: 6px; }
+  .maptools button { box-shadow: 0 1px 3px rgba(0,0,0,.15); padding: 7px 10px; font-size: 13px; }
+  .maptools button.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+  .overlay { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 500; max-width: 80%;
+             background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 16px;
+             text-align: center; color: var(--mut); box-shadow: 0 4px 16px rgba(0,0,0,.12); display: none; }
+  .overlay.on { display: block; }
+  .missionpill { position: absolute; left: 10px; bottom: 22px; z-index: 500; background: var(--panel); border: 1px solid var(--line);
+                 border-radius: 999px; padding: 6px 12px; font-size: 13px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .missionpill.ok { border-color: var(--ok); color: var(--ok); } .missionpill.bad { border-color: var(--bad); color: var(--bad); }
+
+  .panel { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); flex: none; }
+  .tabs button { border: 0; border-radius: 0; background: transparent; padding: 12px 4px; color: var(--mut); font-weight: 550;
+                 border-bottom: 2px solid transparent; }
+  .tabs button.on { color: var(--acc); border-bottom-color: var(--acc); }
+  .pane { display: none; padding: 14px; overflow-y: auto; flex: 1; min-height: 0; }
+  .pane.on { display: block; }
+  h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
+  .sec { margin-bottom: 18px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > .grow { flex: 1; }
+  .hint { color: var(--mut); font-size: 12px; margin: 6px 0 0; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 7px 12px; background: transparent; color: var(--mut); }
+  .seg button.on { background: var(--acc); color: #fff; }
+  .check { display: flex; gap: 8px; align-items: center; color: var(--mut); font-size: 13px; margin-top: 8px; }
+
+  .wplist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; max-height: 220px; overflow-y: auto; }
+  .wplist li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .wplist li:last-child { border-bottom: 0; }
+  .wplist .n { width: 22px; height: 22px; border-radius: 50%; background: var(--acc); color: #fff; display: grid; place-items: center;
+               font-size: 11px; font-weight: 700; flex: none; }
+  .wplist .c { flex: 1; font-variant-numeric: tabular-nums; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wplist button { padding: 2px 7px; font-size: 12px; }
+  .empty { color: var(--mut); font-size: 13px; padding: 14px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { background: var(--soft); border-radius: 8px; padding: 8px 10px; }
+  .stat span { display: block; font-size: 11px; color: var(--mut); }
+  .stat b { font-size: 16px; font-variant-numeric: tabular-nums; }
+
+  .joywrap { display: grid; place-items: center; padding: 8px 0 4px; }
+  .joy { position: relative; width: 220px; height: 220px; border-radius: 50%; background: var(--soft); border: 1px solid var(--line);
+         touch-action: none; user-select: none; }
+  .joy::before, .joy::after { content: ""; position: absolute; background: var(--line); }
+  .joy::before { left: 50%; top: 12%; bottom: 12%; width: 1px; } .joy::after { top: 50%; left: 12%; right: 12%; height: 1px; }
+  .knob { position: absolute; left: 50%; top: 50%; width: 74px; height: 74px; margin: -37px 0 0 -37px; border-radius: 50%;
+          background: var(--acc); box-shadow: 0 4px 12px rgba(37,99,235,.35); z-index: 1; transition: transform .12s; }
+  .joy.drag .knob { transition: none; }
+  .slider { display: grid; grid-template-columns: 96px 1fr 64px; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; }
+  .slider output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--acc); }
+
+  .cam { position: relative; background: #000; border-radius: var(--r); overflow: hidden; aspect-ratio: 16 / 10; }
+  .cam img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .cam .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #9ca3af; font-size: 13px; }
+  canvas#radar { width: 100%; aspect-ratio: 1; display: block; background: var(--soft); border-radius: var(--r); touch-action: none; }
+
+  .toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2000;
+           display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; width: max-content; max-width: 92vw; }
+  .toast div { background: var(--ink); color: var(--panel); padding: 9px 14px; border-radius: 8px; font-size: 13px;
+               box-shadow: 0 4px 14px rgba(0,0,0,.2); animation: tin .15s ease-out; }
+  .toast div.bad { background: var(--bad); color: #fff; }
+  @keyframes tin { from { opacity: 0; transform: translateY(6px); } }
+
+  .robot-ico { width: 26px; height: 26px; }
+  .wp-ico { width: 24px; height: 24px; border-radius: 50%; background: var(--acc); color: #fff; border: 2px solid #fff;
+            display: grid; place-items: center; font: 700 11px system-ui; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+
+  /* ---- mobil ---- */
+  @media (max-width: 820px) {
+    :root { --bar-h: 92px; }
+    .bar { flex-wrap: wrap; height: auto; min-height: var(--bar-h); padding: 6px 10px 0; row-gap: 0; }
+    .brand { height: 46px; flex: 1; }
+    .chips { order: 5; flex: 0 0 100%; height: 38px; align-items: center; }
+    .layout { grid-template-columns: 1fr; grid-template-rows: 42dvh 1fr; height: auto; min-height: calc(100dvh - var(--bar-h)); }
+    .stopbar.on ~ .layout { height: auto; }
+    .panel { border-left: 0; border-top: 1px solid var(--line); }
+    .pane { overflow: visible; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+    .tabs { position: sticky; top: var(--bar-h); background: var(--panel); z-index: 600; }
+    .rec span { display: none; }
+    .rec.on span { display: inline; font-size: 12px; }
+    .stop { padding: 9px 14px; }
+    .joy { width: 240px; height: 240px; }
+  }
+</style>
 </head>
-
 <body>
-  <div class="app">
-    <!-- Sidebar -->
-    <aside class="sidebar">
-      <div class="side-header">
-        <div class="title-row">
-          <div class="brand">
-            <div class="brand-badge">P</div>
-            <div style="min-width:0;">
-              <h1>Pathfinder Operatör Paneli</h1>
-              <div class="sub">ROS 2 · Nav2 · OAK-D Pro</div>
-            </div>
-          </div>
 
-          <div class="conn-pill" id="connPill" title="WebSocket status">
-            <span class="dot" id="connDot"></span>
-            <span id="connText">Bağlanıyor…</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="side-body">
-        <!-- Emergency Stop -->
-        <div class="card saha-card">
-          <div class="card-h">
-            <span>Acil Durdurma</span>
-            <span class="durum-pill" id="missionStateMini">-</span>
-          </div>
-          <div class="card-b">
-            <button class="btn-stop" id="stopBtn" title="Tüm hareketi durdurur ve aktif görevi iptal eder">STOP</button>
-            <div class="stop-banner" id="stopBanner">
-              <b>STOP AKTİF</b>
-              <div class="hint">Motorlara sürekli sıfır hız gidiyor, görev iptal edildi. Devam etmek görevi yeniden başlatmaz.</div>
-              <button class="btn-resume" id="resumeBtn">STOP'u kaldır</button>
-            </div>
-            <div class="chips" id="sahaChips">
-              <span class="chip" id="chSurucu">Sürücü <b>-</b></span>
-              <span class="chip" id="chCarp">Çarpışma <b>-</b></span>
-              <span class="chip" id="chAlgi">Algı <b>-</b></span>
-              <span class="chip" id="chKam">Kamera <b>-</b></span>
-              <span class="chip" id="chGps">GPS <b>-</b></span>
-              <span class="chip" id="chPi">Pi <b>-</b></span>
-            </div>
-            <div class="kayit-row">
-              <button class="btn-kayit" id="kayitBtn">● Kayıt</button>
-              <span class="mono" id="kayitText" style="font-size:12px;">kapalı</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Telemetry -->
-        <div class="card">
-          <div class="card-h">
-            <span>Telemetri</span>
-            <span class="mono" id="telemetryAge">-</span>
-          </div>
-          <div class="card-b">
-            <div class="grid2">
-              <div class="metric">
-                <div class="k">Enlem</div>
-                <div class="v"><span id="lat">-</span></div>
-              </div>
-              <div class="metric">
-                <div class="k">Boylam</div>
-                <div class="v"><span id="lon">-</span></div>
-              </div>
-              <div class="metric">
-                <div class="k">Hız</div>
-                <div class="v"><span id="vx">-</span><span class="u">m/s</span></div>
-              </div>
-              <div class="metric">
-                <div class="k">GPS</div>
-                <div class="v"><span id="gpsStatus">-</span></div>
-              </div>
-            </div>
-
-            <div class="btn-row" style="margin-top:10px; align-items: center;">
-              <button class="btn-primary" id="centerBtn" style="flex:1;">Ortala</button>
-              <button class="btn-ghost" id="clearTraceBtn" style="flex:1;" title="Haritadaki geçmiş sürüş izini siler">İzi sil</button>
-
-              <label class="check-btn-wrapper" title="Kamera sürekli robotu ortalar">
-                <input type="checkbox" id="autoCenterCheck" checked> <span class="custom-box"></span>
-                <span class="check-label">Takip et</span>
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <!-- Mode Toggle -->
-        <div class="card">
-          <div class="card-h"><span>Kontrol Modu</span></div>
-          <div class="card-b">
-            <div class="mode-toggle">
-              <button class="mode-btn active" id="btnAutonom" onclick="setControlMode('autonom')">Otonom</button>
-              <button class="mode-btn" id="btnManual" onclick="setControlMode('manual')">Manuel</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Telefon kokpiti: kamera ile otonom surus -->
-        <div class="card" id="camCard">
-          <div class="card-h"><span>OAK Kamera</span>
-            <span><button id="camRgbBtn" type="button">RGB</button> <button id="camDepthBtn" type="button">Derinlik</button></span></div>
-          <div class="card-b">
-            <img id="camImg" alt="camera" style="width:100%;border-radius:6px;background:#000;min-height:120px;display:block">
-          </div>
-        </div>
-        <div class="card" id="telCard">
-          <div class="card-h"><span>Telefon Pilotu</span><span class="mono" id="telBaglanti">bağlı değil</span></div>
-          <div class="card-b">
-            <div class="tel-karar"><span class="nokta" id="telNokta"></span><span id="telKarar">—</span></div>
-            <div class="tel-neden" id="telNeden">Pi'de telefon_pilot çalışmıyor.</div>
-            <div class="tel-grid">
-              <span>Hedef <b id="telHedef">—</b></span>
-              <span>Komut <b id="telKomut">—</b></span>
-              <span>Telefon <b id="telIp">—</b></span>
-              <span>Veri <b id="telHz">—</b></span>
-            </div>
-            <button class="tel-btn" id="telBtn" disabled>Telefon sürüşünü aç</button>
-            <div class="hint" style="margin-top:8px;">Haritadan hedef ver, sonra aç. Joystick / WASD her zaman önceliklidir; STOP sürüşü kapatır.</div>
-          </div>
-        </div>
-
-        <!-- Waypoints (collapsible, scrollable body) — shown in Autonom mode -->
-        <div class="card collapsible" id="wpCard">
-          <div class="card-h" id="wpHeader">
-            <span>Görev</span>
-            <span style="display:flex; align-items:center; gap:10px;">
-              <span class="mono" id="wpCount">0</span>
-              <span class="chev">▾</span>
-            </span>
-          </div>
-          <div class="card-b scroll" id="wpBody">
-            <textarea id="wps" placeholder="Her satıra bir nokta: enlem,boylam
-Örnek:
-41.0123000,28.9784000
-41.0130000,28.9790000"></textarea>
-
-            <div id="wpList" class="wp-list"></div>
-
-            <div class="mod-row">
-              <span>Mod</span>
-              <select id="gorevMod">
-                <option value="PLANNER">Planlayıcı (engelden dolaşır)</option>
-                <option value="DUZ">Düz çizgi (engelde durur)</option>
-              </select>
-            </div>
-            <div class="mod-row" title="GPS gerekmez: robotun su anki konumuna gore hedef (ic mekan testi)">
-              <span>İç hedef</span>
-              <input id="icIleri" type="number" step="0.5" value="3" style="width:64px"> m ileri
-              <input id="icSol" type="number" step="0.5" value="0" style="width:64px"> m sol
-              <button id="icBtn">Git</button>
-            </div>
-            <div class="gorev-ozet" id="gorevOzet">görev yok</div>
-            <div class="btn-row" style="margin-top:10px;">
-              <button class="btn-primary" id="sendBtn">Görevi gönder</button>
-              <button id="cancelBtn">Görevi iptal et</button>
-            </div>
-            <label class="check-btn-wrapper" style="margin-top:10px;" title="Yeni görev gönderilirken önceki sürüş izi haritadan silinir">
-              <input type="checkbox" id="izTemizleCheck" checked> <span class="custom-box"></span>
-              <span class="check-label">Yeni görevde eski izi sil</span>
-            </label>
-
-            <div class="hint" style="margin-top:10px;">
-              Haritaya tıklayarak nokta ekleyin, sürükleyerek sıralayın.
-            </div>
-          </div>
-        </div>
-
-        <!-- Manual Control Card — shown in Manual mode -->
-        <div class="card" id="manualCard" style="display:none;">
-          <div class="card-h"><span>Manuel Sürüş</span><span class="mono" id="joyOutput">lin: 0 · ang: 0</span></div>
-          <div class="card-b">
-            <div class="joy-wrap">
-              <div class="speed-inputs">
-                <div class="speed-field">
-                  <label>Doğrusal hız (m/s)</label>
-                  <input type="number" id="inputLinSpeed" value="0.5" min="0" max="2" step="0.1" title="Joystick azami hızı (en fazla 2.0 m/s). Kalkış ve duruş yumuşatılır.">
-                </div>
-                <div class="speed-field">
-                  <label>Dönüş hızı (°/s)</label>
-                  <input type="number" id="inputAngSpeed" value="30" min="0" max="180" step="1">
-                </div>
-              </div>
-              <div class="joy-base" id="joyBase">
-                <div class="joy-crosshair"></div>
-                <div class="joy-labels">
-                  <span class="jl-fwd">İLERİ</span>
-                  <span class="jl-bck">GERİ</span>
-                  <span class="jl-lft">SOL</span>
-                  <span class="jl-rgt">SAĞ</span>
-                </div>
-                <div class="joy-knob" id="joyKnob"></div>
-              </div>
-              <div class="hint" style="text-align:center;">Sürmek için topu sürükleyin, bırakınca durur.</div>
-              <div class="keys" title="Klavye: W/A/S/D veya ok tuşları · Shift = yarım hız · Boşluk = dur">
-                <span class="bos"></span><span class="key" data-k="w">W</span><span class="bos"></span>
-                <span class="key" data-k="a">A</span><span class="key" data-k="s">S</span><span class="key" data-k="d">D</span>
-              </div>
-              <div class="hint" style="text-align:center;">Klavye: W/A/S/D veya oklar · Shift = yarım hız · Boşluk = dur</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Logs (collapsible, default collapsed) -->
-        <div class="card collapsible" id="logCard">
-          <div class="card-h" id="logHeader">
-            <span>Olay Günlüğü</span>
-            <span style="display:flex; align-items:center; gap:10px;">
-              <div class="btn-row" style="gap:8px;">
-                <button class="btn-ghost" id="copyLogsBtn" style="padding:8px 10px; font-size:12px;">Kopyala</button>
-                <button class="btn-ghost" id="clearLogsBtn" style="padding:8px 10px; font-size:12px;">Temizle</button>
-              </div>
-              <span class="chev">▾</span>
-            </span>
-          </div>
-          <div class="card-b scroll" id="logBody">
-            <div class="logs" id="logs"></div>
-          </div>
-        </div>
-      </div>
-    </aside>
-
-    <!-- Map -->
-    <main class="map-wrap">
-      <div class="view-tabs">
-        <button class="view-tab active" id="tabMapBtn">Harita</button>
-        <button class="view-tab" id="tabLidarBtn">Lidar</button>
-      </div>
-
-      <div id="map"></div>
-      <div class="map-overlay">
-        <div class="overlay-pill">
-          <span class="dot" id="mapDot"></span>
-          <span><b id="mapConn">Bağlantı</b> <span id="mapConnText">bağlanıyor…</span></span>
-        </div>
-        <div class="overlay-pill">
-          <span>Yön</span>
-          <b id="yaw">-</b>
-          <span class="mono">°</span>
-        </div>
-      </div>
-
-      <!-- Lidar 2B engel katmani -->
-      <div id="lidarView">
-        <canvas id="lidarCanvas"></canvas>
-        <div class="lidar-overlay">
-          <div class="overlay-pill">
-            <span class="dot" id="lidarDot"></span>
-            <span><b>Lidar</b> <span id="lidarStatus">bağlanıyor…</span></span>
-          </div>
-          <div class="overlay-pill">
-            <span>Menzil</span>
-            <b id="lidarRangeLabel">20</b>
-            <span class="mono">m</span>
-          </div>
-        </div>
-        <div class="lidar-zoom">
-          <button class="btn-ghost" id="lidarZoomIn" title="Yakinlas">+</button>
-          <button class="btn-ghost" id="lidarZoomOut" title="Uzaklas">−</button>
-        </div>
-        <div class="lidar-cfg" title="Sensor duzlemine gore bu degerin altindaki noktalar (zemin) atilir. Yerde test: 0.0 / Araca montaj: -(montaj yuksekligi - 0.2)">
-          <label>Zemin filtresi z-min (m)</label>
-          <input type="number" id="lidarZmin" step="0.05" value="-0.3">
-        </div>
-      </div>
-    </main>
+<header class="bar">
+  <div class="brand"><i class="dot" id="conn" title="Sunucu bağlantısı"></i><span class="t">Pathfinder</span></div>
+  <div class="chips" id="chips">
+    <span class="chip" id="chSurucu">Sürücü <b>-</b></span>
+    <span class="chip" id="chCarp">Çarpışma <b>-</b></span>
+    <span class="chip" id="chAlgi">Engel <b>-</b></span>
+    <span class="chip" id="chKam">Kamera <b>-</b></span>
+    <span class="chip" id="chGps">GPS <b>-</b></span>
+    <span class="chip" id="chPi">Pi <b>-</b></span>
   </div>
-
-  <script>
-    // ---------------------------
-    // Utilities
-    // ---------------------------
-    const $ = (id) => document.getElementById(id);
-
-    function ts() {
-      const d = new Date();
-      return d.toISOString().replace('T', ' ').replace('Z', '');
-    }
-
-    function log(level, msg) {
-      const logs = $("logs");
-      const line = document.createElement("div");
-      line.className = `log-line lvl-${level}`;
-      line.textContent = `[${ts()}] [${level}] ${msg}`;
-      logs.appendChild(line);
-      logs.scrollTop = logs.scrollHeight;
-    }
-
-    function setConn(state, text) {
-      const dot = $("connDot");
-      const pillText = $("connText");
-      const mapDot = $("mapDot");
-      const mapConn = $("mapConn");
-      const mapConnText = $("mapConnText");
-
-      pillText.textContent = text;
-      mapConnText.textContent = text.toLowerCase();
-
-      dot.classList.remove("ok", "bad");
-      mapDot.classList.remove("ok", "bad");
-
-      if (state === "ok") {
-        dot.classList.add("ok"); mapDot.classList.add("ok");
-        mapConn.textContent = "Çevrimiçi";
-      } else if (state === "bad") {
-        dot.classList.add("bad"); mapDot.classList.add("bad");
-        mapConn.textContent = "Çevrimdışı";
-      } else {
-        mapConn.textContent = "Bağlantı";
-      }
-    }
-
-    function toFixedSafe(x, n) {
-      const v = Number(x);
-      if (!Number.isFinite(v)) return "-";
-      return v.toFixed(n);
-    }
-
-    async function postJSON(url, obj) {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(obj || {})
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.ok === false) {
-        throw new Error(data.error || res.statusText || "Request failed");
-      }
-      return data;
-    }
-
-    // ---------------------------
-    // Collapsible helper
-    // ---------------------------
-    function makeCollapsible(cardId, headerId, bodyId, defaultCollapsed = false, maxH = 320) {
-      const card = $(cardId);
-      const header = $(headerId);
-      const body = $(bodyId);
-      if (!card || !header || !body) return;
-
-      body.style.maxHeight = `${maxH}px`;
-
-      function toggle() {
-        card.classList.toggle("collapsed");
-      }
-
-      header.addEventListener("click", (e) => {
-        // Don't collapse when clicking buttons in header (e.g., Copy/Clear)
-        if (e.target && e.target.tagName === "BUTTON") return;
-        toggle();
-      });
-
-      if (defaultCollapsed) card.classList.add("collapsed");
-    }
-
-    // ---------------------------
-    // Map init
-    // ---------------------------
-    const map = L.map("map", {
-      zoomControl: true,
-      preferCanvas: true
-    }).setView([41.01, 28.97], 16);
-    window.addEventListener("resize", () => {
-      map.invalidateSize();
-    });
-
-    // 2. Sayfa ilk yüklendiğinde CSS Grid'in oturması için 
-    // yarım saniye bekleyip haritayı zorla güncelle (Garanti Çözüm)
-    setTimeout(() => {
-      map.invalidateSize();
-    }, 400);
-    // Harita nesnesi oluşturulduktan sonra...
-    const mapDiv = document.getElementById("map");
-
-    // Kutunun boyutu her değiştiğinde haritayı anında güncelle
-    const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize();
-    });
-
-    // Gözlemciyi başlat
-    resizeObserver.observe(mapDiv);
-
-    // Ek Garanti: Sayfa tamamen yüklendiğinde bir kez daha tetikle
-    window.addEventListener('load', () => {
-      setTimeout(() => map.invalidateSize(), 100);
-    });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 21,
-      maxNativeZoom: 19,
-      attribution: "&copy; OpenStreetMap"
-    }).addTo(map);
-
-    // Bigger, more visible rotating triangle marker (red fill + black border)
-    function makeArrowIcon(deg) {
-      const size = 40;
-      const half = size / 2;
-
-      // SVG triangle centered in the icon box.
-      // Black outline + red fill. Rotation around exact center => no zoom drift.
-      const html = `
-    <div style="width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;">
-      <svg width="${size}" height="${size}" viewBox="0 0 100 100"
-           style="transform:rotate(${deg}deg); transform-origin: 50% 50%;
-                  filter: drop-shadow(0 10px 14px rgba(0,0,0,0.65));">
-        <!-- outer (black) -->
-        <polygon points="50,8 92,92 8,92" fill="#000000"></polygon>
-        <!-- inner (red) slightly inset for border effect -->
-        <polygon points="50,14 87,90 13,90" fill="#ef4444"></polygon>
-      </svg>
-    </div>`;
-
-      // Center of icon sits exactly on the LatLng point
-      return L.divIcon({
-        html,
-        className: "",
-        iconSize: [size, size],
-        iconAnchor: [half, half]
-      });
-    }
-
-
-    let robot = { lat: 41.01, lon: 28.97, yaw_deg: 0 };
-    const robotMarker = L.marker([robot.lat, robot.lon], { icon: makeArrowIcon(0) }).addTo(map);
-
-    // Trace line
-    let trace = [];
-    const traceLine = L.polyline([], { weight: 3, opacity: 0.85 }).addTo(map);
-
-    // Nav2 Plan Path (Red Line)
-    const navPathLine = L.polyline([], { weight: 4, color: '#ef4444', opacity: 0.8, dashArray: '10, 6' }).addTo(map);
-
-    // Waypoints layer
-    const wpLayer = L.layerGroup().addTo(map);
-
-    // ---------------------------
-    // Waypoints: parse, render map markers, render drag list
-    // ---------------------------
-    function parseWaypoints(text) {
-      const lines = text.split("\n").map(s => s.trim()).filter(Boolean);
-      const wps = [];
-      for (const ln of lines) {
-        const parts = ln.split(",").map(x => x.trim());
-        if (parts.length !== 2) continue;
-        const lat = Number(parts[0]);
-        const lon = Number(parts[1]);
-        if (Number.isFinite(lat) && Number.isFinite(lon)) wps.push({ lat, lon });
-      }
-      return wps;
-    }
-
-    function setTextareaFromWaypoints(wps) {
-      $("wps").value = wps.map(w => `${w.lat.toFixed(7)},${w.lon.toFixed(7)}`).join("\n");
-    }
-
-    function renderWaypointsOnMap() {
-      wpLayer.clearLayers();
-      const wps = parseWaypoints($("wps").value);
-      $("wpCount").textContent = `${wps.length}`;
-
-      wps.forEach((wp, idx) => {
-        const m = L.circleMarker([wp.lat, wp.lon], {
-          radius: 6,
-          weight: 2,
-          opacity: 0.9,
-          fillOpacity: 0.45
-        });
-        m.bindTooltip(`#${idx}`, { direction: "top", offset: [0, -6] });
-        m.addTo(wpLayer);
-      });
-    }
-
-    let dragFromIndex = null;
-
-    function renderWaypointList() {
-      const list = $("wpList");
-      list.innerHTML = "";
-
-      const wps = parseWaypoints($("wps").value);
-      $("wpCount").textContent = `${wps.length}`;
-
-      wps.forEach((wp, idx) => {
-        const item = document.createElement("div");
-        item.className = "wp-item";
-        item.draggable = true;
-        item.dataset.index = String(idx);
-
-        const handle = document.createElement("div");
-        handle.className = "wp-handle";
-        handle.textContent = "⋮⋮";
-
-        const text = document.createElement("div");
-        text.className = "wp-text";
-        text.textContent = `${idx}: ${wp.lat.toFixed(7)}, ${wp.lon.toFixed(7)}`;
-
-        const badge = document.createElement("div");
-        badge.className = "wp-badge";
-        badge.textContent = "drag";
-
-        const del = document.createElement("button");
-        del.className = "wp-del";
-        del.textContent = "Sil";
-        del.onclick = (e) => {
-          e.stopPropagation();
-          const cur = parseWaypoints($("wps").value);
-          cur.splice(idx, 1);
-          setTextareaFromWaypoints(cur);
-          renderWaypointsOnMap();
-          renderWaypointList();
-          log("W", `Nokta #${idx} silindi.`);
-        };
-
-        item.appendChild(handle);
-        item.appendChild(text);
-        item.appendChild(badge);
-        item.appendChild(del);
-
-        item.addEventListener("dragstart", (e) => {
-          dragFromIndex = idx;
-          e.dataTransfer.effectAllowed = "move";
-          item.classList.add("wp-drop");
-        });
-
-        item.addEventListener("dragend", () => {
-          item.classList.remove("wp-drop");
-        });
-
-        item.addEventListener("dragover", (e) => {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          item.classList.add("wp-drop");
-
-          // auto-scroll within list
-          const rect = list.getBoundingClientRect();
-          const y = e.clientY;
-          const edge = 40;
-          if (y < rect.top + edge) list.scrollTop -= 12;
-          if (y > rect.bottom - edge) list.scrollTop += 12;
-        });
-
-        item.addEventListener("dragleave", () => {
-          item.classList.remove("wp-drop");
-        });
-
-        item.addEventListener("drop", (e) => {
-          e.preventDefault();
-          item.classList.remove("wp-drop");
-
-          const toIndex = idx;
-          const fromIndex = dragFromIndex;
-
-          if (fromIndex === null || fromIndex === toIndex) return;
-
-          const arr = parseWaypoints($("wps").value);
-          const [moved] = arr.splice(fromIndex, 1);
-          arr.splice(toIndex, 0, moved);
-
-          setTextareaFromWaypoints(arr);
-          renderWaypointsOnMap();
-          renderWaypointList();
-          log("I", `Nokta sırası değişti: #${fromIndex} → #${toIndex}.`);
-
-          dragFromIndex = null;
-        });
-
-        list.appendChild(item);
-      });
-    }
-
-    // Map click to append waypoint
-    map.on("click", (e) => {
-      const { lat, lng } = e.latlng;
-      const ta = $("wps");
-      const line = `${lat.toFixed(7)},${lng.toFixed(7)}`;
-      ta.value = ta.value.trim() ? (ta.value.trim() + "\n" + line) : line;
-      renderWaypointsOnMap();
-      renderWaypointList();
-
-      // Auto-scroll the waypoint list to show the newly added item
-      const wpListEl = $("wpList");
-      if (wpListEl) {
-        // ensure layout updated then scroll
-        requestAnimationFrame(() => { wpListEl.scrollTop = wpListEl.scrollHeight; });
-      }
-
-      log("I", `Nokta eklendi: ${line}`);
-    });
-    // Opsiyonel: Kullanıcı haritayı eliyle kaydırırsa takibi bırak
-    map.on('dragstart', () => {
-      const cb = $("autoCenterCheck");
-      if (cb && cb.checked) {
-        cb.checked = false;
-      }
-    });
-    $("wps").addEventListener("input", () => {
-      renderWaypointsOnMap();
-      renderWaypointList();
-    });
-
-    // ---------------------------
-    // Telemetry rendering
-    // ---------------------------
-    let lastTelemetryMs = 0;
-
-    function applyTelemetry(msg) {
-      lastTelemetryMs = Date.now();
-
-      const lat = Number(msg.lat);
-      const lon = Number(msg.lon);
-      const yaw = Number(msg.yaw_deg);
-
-      if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        robot.lat = lat; robot.lon = lon;
-        robotMarker.setLatLng([robot.lat, robot.lon]);
-        $("lat").textContent = toFixedSafe(robot.lat, 7);
-        $("lon").textContent = toFixedSafe(robot.lon, 7);
-      }
-
-      if (Number.isFinite(yaw)) {
-        robot.yaw_deg = ((yaw % 360) + 360) % 360;
-        robotMarker.setIcon(makeArrowIcon(robot.yaw_deg));
-        $("yaw").textContent = toFixedSafe(robot.yaw_deg, 1);
-      }
-
-      $("vx").textContent = toFixedSafe(msg.vx ?? 0, 3);
-
-      // Show GPS status (replaces previous vyaw metric)
-      try {
-        const gs = msg.gps_status ?? null;
-        if (gs && typeof gs === 'object') {
-          $("gpsStatus").textContent = gs.str ?? (gs.code != null ? `code:${gs.code}` : '-');
-        } else if (typeof msg.gps_status === 'number') {
-          $("gpsStatus").textContent = String(msg.gps_status);
-        } else {
-          $("gpsStatus").textContent = '-';
-        }
-      } catch (e) {
-        $("gpsStatus").textContent = '-';
-      }
-
-      telefonGuncelle(msg.telefon ?? null);
-      try { sahaGuncelle(msg); } catch (e) { console.warn(e); }
-
-      durumGoster(msg);
-
-      // Trace handling: backend tam izi tutar (mesafe filtreli).
-      // Kirpma YOK - iz sadece Clear butonu ile silinir.
-      if (Array.isArray(msg.trace)) {
-        trace = msg.trace;
-      } else if (Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
-        trace.push({ lat: robot.lat, lon: robot.lon });
-      }
-      traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
-
-      // Nav2 rotasi: backend gorev bitince/iptalde/STOP'ta bosaltir
-      navPathLine.setLatLngs(Array.isArray(msg.path) ? msg.path.map(p => [p.lat, p.lon]) : []);
-
-      // --- YENİ EKLENEN KISIM: AUTO FOLLOW MANTIĞI ---
-      const autoCb = $("autoCenterCheck");
-      // Checkbox seçiliyse VE robot koordinatları geçerliyse
-      if (autoCb && autoCb.checked && Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
-        // Haritayı yumuşakça kaydır (Pan)
-        map.panTo([robot.lat, robot.lon], { animate: true, duration: 0.5 });
-      }
-
-    }
-
-
-
-    // ---------------------------
-    // Durum: STOP ve gorev (backend 'stopped' bayragi tek dogru kaynak)
-    // ---------------------------
-    const DURUM_AD = {
-      IDLE: ["Hazır", ""], STOPPED: ["STOP", "bad"], MISSION_STARTED: ["Görevde", "ok"],
-      MISSION_TAMAMLANDI: ["Tamamlandı", "ok"], MISSION_IPTAL: ["İptal edildi", "warn"],
-      MISSION_CANCELLED: ["İptal edildi", "warn"], "CANCELLING...": ["İptal ediliyor", "warn"],
-      MISSION_BASARISIZ: ["Başarısız", "bad"], MISSION_REJECTED: ["Reddedildi", "bad"],
-    };
-    const SONUC_AD = { TAMAMLANDI: "tamamlandı", IPTAL: "iptal edildi", BASARISIZ: "başarısız", STOP_IPTAL: "STOP ile iptal" };
-    let sonStopped = null;
-    function durumGoster(msg) {
-      const st = msg.mission_state ?? "-";
-      const [ad, cls] = DURUM_AD[st] || [st, ""];
-      const pill = $("missionStateMini");
-      pill.textContent = ad;
-      pill.className = "durum-pill" + (cls ? " " + cls : "");
-      const stopped = msg.stopped === true;
-      if (stopped !== sonStopped) {
-        $("stopBtn").closest(".saha-card").classList.toggle("stopped", stopped);
-        $("stopBtn").textContent = stopped ? "STOP AKTİF" : "STOP";
-        sonStopped = stopped;
-      }
-      const gv = msg.gorev || {};
-      const oz = $("gorevOzet");
-      oz.classList.remove("aktif", "bitti-ok", "bitti-bad");
-      if (!gv.n) { oz.textContent = "görev yok"; return; }
-      const modAd = gv.mod === "DUZ" ? "düz çizgi" : "planlayıcı";
-      if (msg.gorev_aktif) {
-        const parts = [`Görevde (${modAd})`];
-        if (gv.kalan_nokta != null) parts.push(`nokta ${gv.n - gv.kalan_nokta}/${gv.n}`);
-        if (gv.kalan_m != null) parts.push(`kalan ${gv.kalan_m} m`);
-        if (gv.kurtarma) parts.push(`kurtarma ${gv.kurtarma}`);
-        oz.textContent = parts.join(" · ");
-        oz.classList.add("aktif");
-      } else if (gv.sonuc) {
-        oz.textContent = `Son görev (${modAd}, ${gv.n} nokta): ${SONUC_AD[gv.sonuc] || gv.sonuc}`;
-        oz.classList.add(gv.sonuc === "TAMAMLANDI" ? "bitti-ok" : "bitti-bad");
-      } else {
-        oz.textContent = "görev gönderiliyor…";
-      }
-    }
-
-    function updateTelemetryAge() {
-      if (!lastTelemetryMs) { $("telemetryAge").textContent = "-"; return; }
-      const age = (Date.now() - lastTelemetryMs) / 1000;
-      $("telemetryAge").textContent = age < 1 ? "canlı" : `${age.toFixed(1)} s gecikme`;
-    }
-    setInterval(updateTelemetryAge, 250);
-
-    // ---------------------------
-    // Controls
-    // ---------------------------
-    $("centerBtn").onclick = () => {
-      map.setView([robot.lat, robot.lon], Math.max(map.getZoom(), 17));
-      log("I", "Harita robota ortalandı.");
-    };
-
-    async function iziSil() {
-      trace = [];
-      traceLine.setLatLngs([]);
-      await postJSON("/api/clear_trace", {});
-    }
-    async function eskiIziSil() {
-      if (!$("izTemizleCheck").checked) return;
-      try { await iziSil(); } catch (e) { log("W", `İz silinemedi: ${e.message}`); }
-    }
-    $("clearTraceBtn").onclick = async () => {
-      try {
-        await iziSil();
-        log("I", "Sürüş izi silindi.");
-      } catch (e) {
-        log("E", `İz silinemedi: ${e.message}`);
-      }
-    };
-
-
-    // ---------------------------
-    // Saha durumu, kayit, gorev, haritada engeller (2026-12-02)
-    // ---------------------------
-    function chip(id, text, cls) {
-      const el = $(id); if (!el) return;
-      el.querySelector("b").textContent = text;
-      el.classList.remove("ok", "warn", "bad");
-      if (cls) el.classList.add(cls);
-    }
-    const engelLayer = L.layerGroup().addTo(map);
-    function engelCiz(pts) {
-      engelLayer.clearLayers();
-      if (!pts || !pts.length || !Number.isFinite(robot.lat)) return;
-      const h = (robot.yaw_deg || 0) * Math.PI / 180;
-      const mPerLon = 111320 * Math.cos(robot.lat * Math.PI / 180);
-      for (const [x, y] of pts) {
-        const e = x * Math.sin(h) - y * Math.cos(h);
-        const n = x * Math.cos(h) + y * Math.sin(h);
-        const r = Math.hypot(x, y);
-        L.circleMarker([robot.lat + n / 111320, robot.lon + e / mPerLon], {
-          radius: 3, weight: 0, fillOpacity: 0.9,
-          fillColor: r < 1.0 ? "#ef4444" : (r < 2.0 ? "#f59e0b" : "#22d3ee"),
-        }).addTo(engelLayer);
-      }
-    }
-    function sahaGuncelle(msg) {
-      const s = msg.saglik || {};
-      const kaynak = s.kaynak || "-";
-      chip("chSurucu", kaynak, kaynak === "STOP" || kaynak === "ALGI_KAYBI" ? "bad" : (kaynak === "YOK" ? "" : "ok"));
-      const c = s.carpisma || "-";
-      chip("chCarp", c, c === "DUR" ? "bad" : (c === "YAVAS" ? "warn" : (c === "NORMAL" ? "ok" : "")));
-      const a = s.algi || {};
-      if (a.durum === "OK") {
-        const ey = a.en_yakin_m;
-        chip("chAlgi", ey != null ? `${ey} m` : "temiz", ey != null && ey < 1.0 ? "warn" : "ok");
-      } else {
-        chip("chAlgi", a.durum ? "YOK" : "-", a.durum ? "bad" : "");
-      }
-      const kh = s.kamera_hz || {};
-      // tarama = derinlikten engel taramasi (asil saglik); rgb = web'in aldigi goruntu
-      const t = kh.tarama || 0;
-      chip("chKam", `tarama ${t} Hz`, t >= 10 ? "ok" : (t > 0 ? "warn" : "bad"));
-      $("chKam").title = `Engel taraması ${t} Hz · web'e gelen RGB ${kh.rgb || 0} / derinlik ${kh.depth || 0} Hz`;
-      const g = s.gps || "-";
-      chip("chGps", g, /RTK FIX/i.test(g) ? "ok" : (/float/i.test(g) ? "warn" : (/no|unknown/i.test(g) ? "bad" : "")));
-      const vd = s.voltaj_dusuk_simdi, vo = s.voltaj_dusuk_oldu;
-      chip("chPi", `${s.sicaklik_c ?? "-"}°C${vd ? " ⚡DÜŞÜK" : (vo ? " ⚡oldu" : "")}`,
-           vd ? "bad" : ((vo || (s.sicaklik_c || 0) > 75) ? "warn" : "ok"));
-
-      const k = msg.kayit || {};
-      const kb = $("kayitBtn");
-      if (k.acik) {
-        kb.textContent = "■ Durdur"; kb.classList.add("on");
-        const dk = Math.floor(k.sure_s / 60), sn = String(k.sure_s % 60).padStart(2, "0");
-        $("kayitText").textContent = `${k.ad} · ${dk}:${sn} · ${k.boyut_mb} MB · boş ${s.disk_bos_gb ?? "-"} GB` + (k.bag_calisiyor ? "" : " · BAG DURDU!");
-      } else {
-        kb.textContent = "● Kayıt"; kb.classList.remove("on");
-        $("kayitText").textContent = `kapalı · boş ${s.disk_bos_gb ?? "-"} GB`;
-      }
-
-      engelCiz(msg.engel);
-    }
-    $("icBtn").onclick = async () => {
-      const ileri = parseFloat($("icIleri").value) || 0, sol = parseFloat($("icSol").value) || 0;
-      if (sonStopped) return alert("STOP aktif. Önce STOP'u kaldırın.");
-      if (!confirm(`Robot ${ileri} m ileri, ${sol} m sola otonom gidecek (${$("gorevMod").selectedOptions[0].text}). Joystick hazır mı?`)) return;
-      try {
-        await eskiIziSil();
-        const r = await postJSON("/api/ic_hedef", { ileri, sol, mod: $("gorevMod").value });
-        log(r.ok ? "I" : "E", r.ok ? `İç hedef gönderildi: ${ileri} m ileri, ${sol} m sol` : `İç hedef: ${r.error}`);
-      } catch (e) { log("E", `İç hedef hatası: ${e.message}`); }
-    };
-    $("kayitBtn").onclick = async () => {
-      const acik = !$("kayitBtn").classList.contains("on");
-      try {
-        const r = await postJSON("/api/kayit", { acik });
-        log(r.ok ? "I" : "E", acik ? `Kayıt: ${r.dir || r.error}` : `Kayıt durdu: ${r.dir || r.error}`);
-      } catch (e) { log("E", `Kayıt hatası: ${e.message}`); }
-    };
-
-    $("sendBtn").onclick = async () => {
-      try {
-        const wps = parseWaypoints($("wps").value);
-        if (!wps.length) return alert("Görev noktası yok.");
-        if (sonStopped) return alert("STOP aktif. Önce STOP'u kaldırın.");
-        if (!confirm(`${wps.length} noktalı görev başlatılsın mı? (${$("gorevMod").selectedOptions[0].text})`)) return;
-        await eskiIziSil();
-        log("I", `${wps.length} noktalı görev gönderiliyor…`);
-        await postJSON("/api/mission", { waypoints: wps, mod: $("gorevMod").value });
-        log("I", "Görev gönderildi.");
-      } catch (e) {
-        log("E", `Görev gönderilemedi: ${e.message}`);
-        alert("Görev gönderilemedi: " + e.message);
-      }
-    };
-
-    $("cancelBtn").onclick = async () => {
-      try {
-        await postJSON("/api/cancel", {});
-        log("W", "Görev iptal isteği gönderildi.");
-      } catch (e) {
-        log("E", `İptal başarısız: ${e.message}`);
-        alert("İptal başarısız: " + e.message);
-      }
-    };
-
-    $("stopBtn").onclick = async () => {
-      try {
-        await postJSON("/api/stop", { islem: "stop" });
-        log("S", "STOP verildi: sıfır hız yayınlanıyor, aktif görev iptal edildi.");
-      } catch (e) {
-        log("E", `STOP gönderilemedi: ${e.message}`);
-        alert("STOP gönderilemedi: " + e.message);
-      }
-    };
-    $("resumeBtn").onclick = async () => {
-      if (!confirm("STOP kaldırılsın mı? Robot kendiliğinden hareket etmez; yeni komut beklenir.")) return;
-      try {
-        await postJSON("/api/stop", { islem: "devam" });
-        log("I", "STOP kaldırıldı.");
-      } catch (e) {
-        log("E", `STOP kaldırılamadı: ${e.message}`);
-      }
-    };
-
-    $("clearLogsBtn").onclick = () => {
-      $("logs").innerHTML = "";
-      log("I", "Günlük temizlendi.");
-    };
-
-    $("copyLogsBtn").onclick = async () => {
-      try {
-        const text = Array.from($("logs").querySelectorAll(".log-line")).map(x => x.textContent).join("\n");
-        await navigator.clipboard.writeText(text);
-        log("I", "Günlük panoya kopyalandı.");
-      } catch (e) {
-        log("E", "Panoya kopyalanamadı (tarayıcı izni).");
-        alert("Kopyalanamadı: tarayıcı izni yok.");
-      }
-    };
-
-    // ---------------------------
-    // WebSocket (auto-reconnect)
-    // ---------------------------
-    let ws = null;
-    let reconnectTimer = null;
-    let wsKopukLog = false;  // kopukken her saniye log basma
-
-    function connectWS() {
-      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-      setConn("warn", "Bağlanıyor…");
-
-      const wsUrl = `ws://${location.host}/ws`;
-      ws = new WebSocket(wsUrl);
-
-      ws.onopen = () => {
-        wsKopukLog = false;
-        setConn("ok", "Bağlı");
-        log("I", `Sunucuya bağlanıldı (${wsUrl}).`);
-      };
-
-      ws.onclose = () => {
-        setConn("bad", "Bağlantı yok");
-        if (!wsKopukLog) log("W", "Sunucu bağlantısı koptu, yeniden deneniyor…");
-        wsKopukLog = true;
-        reconnectTimer = setTimeout(connectWS, 1000);
-      };
-
-      ws.onerror = () => {
-        setConn("bad", "Hata");
-        // onclose will handle retry
-      };
-
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          applyTelemetry(msg);
-        } catch { }
-      };
-    }
-
-    // ---------------------------
-    // Mode toggle: Manual ↔ Autonom
-    // ---------------------------
-    let controlMode = 'autonom';
-
-    function setControlMode(mode) {
-      controlMode = mode;
-      const isManual = mode === 'manual';
-      $("wpCard").style.display = isManual ? 'none' : '';
-      $("manualCard").style.display = isManual ? '' : 'none';
-      $("btnAutonom").classList.toggle('active', !isManual);
-      $("btnManual").classList.toggle('active', isManual);
-      log('I', `Kontrol modu → ${isManual ? "MANUEL" : "OTONOM"}`);
-    }
-    // expose for inline onclick
-    window.setControlMode = setControlMode;
-
-    // ---------------------------
-    // Joystick logic
-    // ---------------------------
-    (function initJoystick() {
-      const base = $("joyBase");
-      const knob = $("joyKnob");
-      if (!base || !knob) return;
-
-      const knobR = 25;  // knob radius in px
-      let dragging = false;
-      let sendTimer = null;
-      let curLin = 0, curAng = 0;
-
-      function getBaseRect() { return base.getBoundingClientRect(); }
-
-      function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-
-      function updateKnobPos(clientX, clientY) {
-        const r = getBaseRect();
-        const cx = r.left + r.width / 2;
-        const cy = r.top + r.height / 2;
-        const maxR = r.width / 2 - knobR;
-
-        let dx = clientX - cx;
-        let dy = clientY - cy;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist > maxR) {
-          dx = dx / dist * maxR;
-          dy = dy / dist * maxR;
-        }
-
-        knob.style.left = `calc(50% + ${dx}px)`;
-        knob.style.top = `calc(50% + ${dy}px)`;
-
-        // Normalized -1..1  (Y inverted: up = positive forward)
-        const nx = dx / maxR;
-        const ny = -dy / maxR;
-
-        const linSpeed = parseFloat($("inputLinSpeed").value) || 0.5;
-        const angSpeed = parseFloat($("inputAngSpeed").value) || 30;
-
-        curLin = +(ny * linSpeed).toFixed(3);
-        curAng = +(-nx * angSpeed).toFixed(2);  // left stick = positive angular
-
-        $("joyOutput").textContent = `lin: ${curLin} · ang: ${curAng}`;
-      }
-
-      function sendCmd() {
-        postJSON('/api/cmd_vel_joy', { linear: curLin, angular: curAng }).catch(() => { });
-      }
-
-      function startDrag(e) {
-        e.preventDefault();
-        dragging = true;
-        knob.classList.add('active');
-        const pt = e.touches ? e.touches[0] : e;
-        updateKnobPos(pt.clientX, pt.clientY);
-        sendCmd();
-        if (!sendTimer) sendTimer = setInterval(sendCmd, 100);  // 10 Hz
-      }
-
-      function moveDrag(e) {
-        if (!dragging) return;
-        e.preventDefault();
-        const pt = e.touches ? e.touches[0] : e;
-        updateKnobPos(pt.clientX, pt.clientY);
-      }
-
-      function stopDrag() {
-        if (!dragging) return;
-        dragging = false;
-        knob.classList.remove('active');
-        knob.style.left = '50%';
-        knob.style.top = '50%';
-        curLin = 0; curAng = 0;
-        $("joyOutput").textContent = 'lin: 0 · ang: 0';
-        if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
-        // send zero
-        postJSON('/api/cmd_vel_joy', { linear: 0, angular: 0 }).catch(() => { });
-      }
-
-      // Mouse
-      knob.addEventListener('mousedown', startDrag);
-      window.addEventListener('mousemove', moveDrag);
-      window.addEventListener('mouseup', stopDrag);
-
-      // Touch
-      knob.addEventListener('touchstart', startDrag, { passive: false });
-      window.addEventListener('touchmove', moveDrag, { passive: false });
-      window.addEventListener('touchend', stopDrag);
-
-      // Klavye: W/A/S/D veya ok tuslari (sadece Manual modda), Shift = yarim hiz, Bosluk = dur.
-      // Joystick ile ayni yoldan gider: backend kalkis/durusu rampa ile yumusatir.
-      const tusHarita = { KeyW: 'w', ArrowUp: 'w', KeyS: 's', ArrowDown: 's', KeyA: 'a', ArrowLeft: 'a', KeyD: 'd', ArrowRight: 'd' };
-      const basili = new Set();
-      let yavas = false;
-
-      function yaziAlaninda(e) {
-        const t = e.target;
-        return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
-      }
-
-      function klavyeUygula() {
-        document.querySelectorAll('.keys .key').forEach(k => k.classList.toggle('on', basili.has(k.dataset.k)));
-        if (dragging) return;                       // fare/dokunma surerken klavye karismasin
-        const linSpeed = parseFloat($("inputLinSpeed").value) || 0.5;
-        const angSpeed = parseFloat($("inputAngSpeed").value) || 30;
-        const carpan = yavas ? 0.5 : 1;
-        const ileri = (basili.has('w') ? 1 : 0) - (basili.has('s') ? 1 : 0);
-        const sol = (basili.has('a') ? 1 : 0) - (basili.has('d') ? 1 : 0);
-        curLin = +(ileri * linSpeed * carpan).toFixed(3);
-        curAng = +(sol * angSpeed * carpan).toFixed(2);
-        $("joyOutput").textContent = `lin: ${curLin} · ang: ${curAng}`;
-        if (basili.size) {
-          sendCmd();
-          if (!sendTimer) sendTimer = setInterval(sendCmd, 100);   // 10 Hz
-        } else {
-          if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
-          postJSON('/api/cmd_vel_joy', { linear: 0, angular: 0 }).catch(() => { });
-        }
-      }
-
-      window.addEventListener('keydown', (e) => {
-        if (controlMode !== 'manual' || yaziAlaninda(e)) return;
-        if (e.code === 'Space') { e.preventDefault(); basili.clear(); klavyeUygula(); return; }
-        const k = tusHarita[e.code];
-        if (!k) return;
-        e.preventDefault();
-        yavas = e.shiftKey;
-        if (e.repeat && basili.has(k)) return;
-        basili.add(k);
-        klavyeUygula();
-      });
-      window.addEventListener('keyup', (e) => {
-        if (e.key === 'Shift') { yavas = false; if (basili.size) klavyeUygula(); return; }
-        const k = tusHarita[e.code];
-        if (!k || !basili.has(k)) return;
-        basili.delete(k);
-        klavyeUygula();
-      });
-      // Sekme/pencere odagi kaybolursa tuslar "takili" kalmasin
-      window.addEventListener('blur', () => { if (basili.size) { basili.clear(); klavyeUygula(); } });
-    })();
-
-    // ---------------------------
-    // Telefon pilotu karti
-    // ---------------------------
-    const TEL_RENK = { SUR: '#22c55e', DUR: '#ef4444', IPTAL: '#a855f7', KOPUK: '#f59e0b', BEKLE: '#eab308' };
-    const TEL_AD = { SUR: 'SÜR', DUR: 'DUR', IPTAL: 'STOP', KOPUK: 'TELEFON YOK', BEKLE: 'BEKLE' };
-    let telIzin = false;
-
-    function telefonGuncelle(t) {
-      const btn = $("telBtn");
-      if (!t) {
-        $("telBaglanti").textContent = 'bağlı değil';
-        $("telKarar").textContent = '—';
-        $("telKarar").style.color = '';
-        $("telNokta").style.background = '';
-        $("telNeden").textContent = "Pi'de telefon_pilot çalışmıyor.";
-        ['telHedef', 'telKomut', 'telIp', 'telHz'].forEach(id => $(id).textContent = '—');
-        btn.disabled = true; telIzin = false; btn.classList.remove('acik'); btn.textContent = 'Telefon sürüşünü aç';
-        return;
-      }
-      telIzin = !!t.izin;
-      $("telBaglanti").textContent = telIzin ? 'SÜRÜYOR' : 'hazır';
-      $("telKarar").textContent = TEL_AD[t.karar] ?? t.karar;
-      $("telKarar").style.color = TEL_RENK[t.karar] ?? '';
-      $("telNokta").style.background = TEL_RENK[t.karar] ?? '';
-      $("telNeden").textContent = [t.neden, t.olay].filter(Boolean).join(' · ') || ' ';
-      $("telHedef").textContent = t.hedef_m != null ? `${t.hedef_m} m` : 'yok';
-      $("telKomut").textContent = `${t.v} m/s, ${t.w} rad/s`;
-      $("telIp").textContent = t.telefon ?? '—';
-      $("telHz").textContent = t.hz ? `${t.hz} Hz${t.gecikme_ms != null ? `, ${t.gecikme_ms} ms` : ''}` : '—';
-      btn.disabled = false;
-      btn.classList.toggle('acik', telIzin);
-      btn.textContent = telIzin ? 'Telefon sürüşünü kapat' : 'Telefon sürüşünü aç';
-    }
-
-    $("telBtn").addEventListener('click', async () => {
-      const acik = !telIzin;
-      if (acik && !confirm('Robot telefonun kararlarıyla hareket edecek. Çevre güvenli mi?')) return;
-      try {
-        const r = await postJSON('/api/telefon_surus', { acik });
-        log(r && r.ok ? 'I' : 'E', r && r.ok ? `Telefon sürüşü ${acik ? 'AÇIK' : 'KAPALI'}` : `Telefon sürüşü: ${r?.error ?? 'hata'}`);
-      } catch (e) { log('E', `Telefon sürüşü: ${e}`); }
-    });
-
-    // ---------------------------
-    // Lidar tab: 2B engel katmani (kusbakisi radar)
-    // ---------------------------
-    (function initLidarView() {
-      const view = $("lidarView");
-      const canvas = $("lidarCanvas");
-      const ctx = canvas.getContext("2d");
-
-      let lidarWs = null;
-      let lidarReconnect = null;
-      let active = false;              // Lidar sekmesi acik mi
-      let viewRange = 20;              // ekranda gosterilen yaricap (m)
-      let scan = null;                 // son gelen ranges dizisi
-      let scanMeta = { bins: 360, age_s: null };
-      let zminSynced = false;          // z_min kutusu backend'le senkronlandi mi
-      // Hesai XT16 bulutunda "on" -y ekseninde cikiyor; ekranda one=yukari
-      // getirmek icin +90 derece. Araca montaj yonu degisirse bunu ayarla.
-      const ROT_OFFSET = Math.PI / 2;
-
-      function setLidarStatus(state, text) {
-        const dot = $("lidarDot");
-        dot.classList.remove("ok", "bad");
-        if (state === "ok") dot.classList.add("ok");
-        if (state === "bad") dot.classList.add("bad");
-        $("lidarStatus").textContent = text;
-      }
-
-      function resizeCanvas() {
-        const r = view.getBoundingClientRect();
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.round(r.width * dpr);
-        canvas.height = Math.round(r.height * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        draw();
-      }
-
-      function draw() {
-        const w = canvas.clientWidth, h = canvas.clientHeight;
-        if (!w || !h) return;
-        ctx.clearRect(0, 0, w, h);
-
-        const cx = w / 2, cy = h / 2;
-        const scale = (Math.min(w, h) / 2 - 30) / viewRange;  // px / m
-
-        // Menzil halkalari (5m adim)
-        ctx.strokeStyle = "rgba(96,165,250,0.14)";
-        ctx.fillStyle = "rgba(154,167,178,0.55)";
-        ctx.font = "11px ui-monospace, Menlo, monospace";
-        ctx.lineWidth = 1;
-        for (let rm = 5; rm <= viewRange; rm += 5) {
-          ctx.beginPath();
-          ctx.arc(cx, cy, rm * scale, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillText(`${rm}m`, cx + 4, cy - rm * scale - 4);
-        }
-
-        // Eksen cizgileri
-        ctx.strokeStyle = "rgba(96,165,250,0.10)";
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - viewRange * scale); ctx.lineTo(cx, cy + viewRange * scale);
-        ctx.moveTo(cx - viewRange * scale, cy); ctx.lineTo(cx + viewRange * scale, cy);
-        ctx.stroke();
-
-        // Engel noktalari: bin acisi = -pi + (i+0.5)*2pi/N (ROS: x ileri, y sol)
-        // Ekran: ileri = yukari, sol = ekran solu
-        if (scan && scan.length) {
-          const nb = scan.length;
-          for (let i = 0; i < nb; i++) {
-            const r = scan[i];
-            if (!r || r > viewRange) continue;
-            const th = -Math.PI + (i + 0.5) * 2 * Math.PI / nb + (scanMeta.source === "oak" ? 0 : ROT_OFFSET);
-            const xr = r * Math.cos(th);   // ileri
-            const yr = r * Math.sin(th);   // sol
-            const px = cx - yr * scale;
-            const py = cy - xr * scale;
-
-            // Yakinlik rengi: <2m kirmizi, <5m turuncu, uzak cyan
-            let col = "rgba(34,211,238,0.9)";
-            if (r < 2) col = "rgba(239,68,68,0.95)";
-            else if (r < 5) col = "rgba(245,158,11,0.95)";
-
-            ctx.fillStyle = col;
-            ctx.beginPath();
-            ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Arac (merkez ucgen, FWD = yukari)
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.fillStyle = "#ef4444";
-        ctx.strokeStyle = "#000";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(0, -12); ctx.lineTo(9, 10); ctx.lineTo(-9, 10);
-        ctx.closePath();
-        ctx.fill(); ctx.stroke();
-        ctx.restore();
-
-        // Veri yoksa uyari
-        if (!scan) {
-          ctx.fillStyle = "rgba(230,237,243,0.5)";
-          ctx.font = "700 15px ui-sans-serif, system-ui";
-          ctx.textAlign = "center";
-          ctx.fillText("Lidar verisi bekleniyor…", cx, cy - viewRange * scale * 0.5);
-          ctx.textAlign = "left";
-        }
-      }
-
-      function connectLidarWS() {
-        if (lidarReconnect) { clearTimeout(lidarReconnect); lidarReconnect = null; }
-        setLidarStatus("warn", "bağlanıyor…");
-        lidarWs = new WebSocket(`ws://${location.host}/ws_lidar`);
-
-        lidarWs.onopen = () => setLidarStatus("ok", "akış var");
-        lidarWs.onclose = () => {
-          lidarWs = null;
-          if (active) {
-            setLidarStatus("bad", "bağlantı yok");
-            lidarReconnect = setTimeout(connectLidarWS, 1000);
-          }
-        };
-        lidarWs.onmessage = (ev) => {
-          try {
-            const msg = JSON.parse(ev.data);
-            scan = msg.ranges;
-            scanMeta = msg;
-            // Ilk mesajda z_min kutusunu backend'in guncel degeriyle senkronla
-            if (!zminSynced && msg.z_min != null) {
-              $("lidarZmin").value = msg.z_min;
-              zminSynced = true;
-            }
-            if (msg.age_s == null) setLidarStatus("warn", "topic bekleniyor…");
-            else if (msg.age_s > 2) setLidarStatus("bad", `eski veri (${msg.age_s} s)`);
-            else setLidarStatus("ok", msg.source === "oak" ? "OAK derinlik" : "akış var");
-            draw();
-          } catch { }
-        };
-      }
-
-      function disconnectLidarWS() {
-        if (lidarReconnect) { clearTimeout(lidarReconnect); lidarReconnect = null; }
-        if (lidarWs) { try { lidarWs.close(); } catch { } lidarWs = null; }
-        scan = null;
-      }
-
-      function setRange(r) {
-        viewRange = Math.max(5, Math.min(40, r));
-        $("lidarRangeLabel").textContent = `${viewRange}`;
-        draw();
-      }
-
-      $("lidarZoomIn").onclick = () => setRange(viewRange - 5);
-      $("lidarZoomOut").onclick = () => setRange(viewRange + 5);
-
-      $("lidarZmin").addEventListener("change", () => {
-        const v = parseFloat($("lidarZmin").value);
-        if (!Number.isFinite(v)) return;
-        if (lidarWs && lidarWs.readyState === WebSocket.OPEN) {
-          lidarWs.send(JSON.stringify({ z_min: v }));
-          log("I", `Lidar zemin filtresi z_min → ${v} m`);
-        }
-      });
-      view.addEventListener("wheel", (e) => {
-        e.preventDefault();
-        setRange(viewRange + (e.deltaY > 0 ? 5 : -5));
-      }, { passive: false });
-
-      new ResizeObserver(resizeCanvas).observe(view);
-
-      // Sekme gecisi
-      window.setViewTab = function (tab) {
-        const isLidar = tab === "lidar";
-        active = isLidar;
-        view.style.display = isLidar ? "block" : "none";
-        $("tabMapBtn").classList.toggle("active", !isLidar);
-        $("tabLidarBtn").classList.toggle("active", isLidar);
-        if (isLidar) {
-          resizeCanvas();
-          connectLidarWS();
-          log("I", "Lidar view opened (2D obstacle layer).");
-        } else {
-          disconnectLidarWS();
-          map.invalidateSize();
-          log("I", "Map view opened.");
-        }
-      };
-
-      $("tabMapBtn").onclick = () => window.setViewTab("map");
-      $("tabLidarBtn").onclick = () => window.setViewTab("lidar");
-    })();
-
-    // ---------------------------
-    // Init
-    // ---------------------------
-    makeCollapsible("wpCard", "wpHeader", "wpBody", false, 380);
-    makeCollapsible("logCard", "logHeader", "logBody", true, 260);
-
-    renderWaypointsOnMap();
-    renderWaypointList();
-
-    log("I", "UI loaded.");
-    connectWS();
-    (function(){
-      const img=document.getElementById("camImg");
-      const show=k=>{img.src="/api/camera/"+k+".mjpg?t="+Date.now();};
-      document.getElementById("camRgbBtn").onclick=()=>show("rgb");
-      document.getElementById("camDepthBtn").onclick=()=>show("depth");
-      show("rgb");
-    })();
-  </script>
+  <button class="rec" id="recBtn" title="ros2 bag kaydı"><i></i><span id="recTxt">Kayıt</span></button>
+  <button class="stop" id="stopBtn" title="Tüm hareketi durdurur, aktif görevi iptal eder">STOP</button>
+</header>
+<div class="stopbar" id="stopBar"><span>STOP aktif: robot sıfır hız alıyor.</span><button id="resumeBtn">STOP'u kaldır</button></div>
+
+<div class="layout">
+  <section class="mapwrap">
+    <div id="map"></div>
+    <div class="maptools">
+      <button id="followBtn" class="on" title="Haritayı robotla birlikte kaydır">Takip</button>
+      <button id="clearTraceBtn" title="Geçmiş sürüş izini sil">İzi sil</button>
+    </div>
+    <div class="overlay" id="noGps">GPS konumu yok.<br>İç mekânda <b>Görev → Göreli hedef</b> kullanılabilir.</div>
+    <div class="missionpill" id="missionPill" hidden></div>
+  </section>
+
+  <aside class="panel">
+    <nav class="tabs" id="tabs">
+      <button data-tab="gorev" class="on">Görev</button>
+      <button data-tab="surus">Sürüş</button>
+      <button data-tab="kamera">Kamera</button>
+      <button data-tab="engel">Engel</button>
+    </nav>
+
+    <div class="pane on" id="pane-gorev">
+      <div class="sec">
+        <h3>Rota</h3>
+        <div class="row" style="margin-bottom:8px">
+          <div class="seg" id="modSeg"><button data-mod="DUZ" class="on">Düz çizgi</button><button data-mod="PLANNER">Planlayıcı</button></div>
+        </div>
+        <ul class="wplist" id="wpList"></ul>
+        <div class="empty" id="wpEmpty">Nokta eklemek için haritaya dokunun.</div>
+        <div class="row" style="margin-top:10px">
+          <button class="primary grow" id="sendBtn">Görevi başlat</button>
+          <button id="cancelBtn">İptal</button>
+          <button class="ghost" id="wpClearBtn" title="Noktaları temizle">Temizle</button>
+        </div>
+        <label class="check"><input type="checkbox" id="izTemizle" checked> Yeni görevde eski izi sil</label>
+      </div>
+      <div class="sec">
+        <h3>Göreli hedef (GPS gerekmez)</h3>
+        <div class="row">
+          <input type="number" id="icIleri" value="3" step="0.5" style="width:76px"> <span>m ileri</span>
+          <input type="number" id="icSol" value="0" step="0.5" style="width:76px"> <span>m sol</span>
+          <button class="primary" id="icBtn">Git</button>
+        </div>
+      </div>
+      <div class="sec">
+        <h3>Durum</h3>
+        <div class="stats">
+          <div class="stat"><span>Hız</span><b id="sVx">-</b></div>
+          <div class="stat"><span>Yön</span><b id="sYaw">-</b></div>
+          <div class="stat"><span>En yakın engel</span><b id="sEngel">-</b></div>
+        </div>
+        <p class="hint" id="sKonum">-</p>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-surus">
+      <div class="sec">
+        <div class="joywrap"><div class="joy" id="joy"><div class="knob" id="knob"></div></div></div>
+        <p class="hint" style="text-align:center" id="joyOut">Bırakınca robot yumuşakça durur. Klavye: W A S D, boşluk = dur.</p>
+      </div>
+      <div class="sec">
+        <h3>Azami hız</h3>
+        <div class="slider"><span>İleri</span><input type="range" id="maxLin" min="0.1" max="1.5" step="0.1" value="0.5"><output id="maxLinO"></output></div>
+        <div class="slider"><span>Dönüş</span><input type="range" id="maxAng" min="10" max="90" step="5" value="30"><output id="maxAngO"></output></div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-kamera">
+      <div class="row" style="margin-bottom:10px">
+        <div class="seg" id="camSeg"><button data-cam="rgb" class="on">Renkli</button><button data-cam="depth">Derinlik</button></div>
+        <span class="hint" id="camHz" style="margin:0"></span>
+      </div>
+      <div class="cam"><img id="camImg" alt=""><div class="ph" id="camPh">Görüntü bekleniyor…</div></div>
+      <p class="hint">Görüntü yalnız bu sekme açıkken aktarılır. Derinlik: yakın kırmızı, uzak mavi (0–5 m).</p>
+    </div>
+
+    <div class="pane" id="pane-engel">
+      <canvas id="radar"></canvas>
+      <div class="row" style="margin-top:10px;justify-content:space-between">
+        <span class="hint" style="margin:0">Kamera taraması, robot üstten (ileri yukarı).</span>
+        <div class="seg" id="radarSeg"><button data-r="3">3 m</button><button data-r="5" class="on">5 m</button><button data-r="8">8 m</button></div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const state = { tel: null, stopped: false, follow: true, wps: [], mod: "DUZ", tab: "gorev", cam: "rgb", radarR: 5 };
+
+function toast(msg, bad = false) {
+  const d = document.createElement("div");
+  d.textContent = msg; if (bad) d.className = "bad";
+  $("toast").appendChild(d);
+  setTimeout(() => d.remove(), bad ? 5000 : 2800);
+}
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json().catch(() => ({}));
+  if (j && j.ok === false) throw new Error(j.error || "hata");
+  return j;
+}
+const fmt = (v, n = 1) => (v == null || !Number.isFinite(+v)) ? "-" : (+v).toFixed(n);
+const segSet = (seg, attr, val) => seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset[attr] === String(val)));
+
+// ---------------- sekmeler ----------------
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  state.tab = b.dataset.tab;
+  $("tabs").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + state.tab));
+  if (state.tab !== "surus") joyRelease();
+  kameraAkisi();
+  if (state.tab === "engel") radarCiz();
+  setTimeout(() => map.invalidateSize(), 50);
+});
+
+// ---------------- harita ----------------
+// Leaflet internetten gelir; yoksa (sahada internet yok) harita atlanir, panelin geri kalani calisir.
+const haritaVar = typeof L !== "undefined";
+if (!haritaVar) {
+  const bos = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : bos), apply: () => bos });
+  window.L = bos;
+}
+const map = L.map("map", { zoomControl: false, attributionControl: false }).setView([39.0, 35.0], 5);
+L.control.zoom({ position: "bottomright" }).addTo(map);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 21, maxNativeZoom: 19 }).addTo(map);
+const robotIcon = (deg) => L.divIcon({
+  className: "", iconSize: [26, 26], iconAnchor: [13, 13],
+  html: `<svg class="robot-ico" viewBox="0 0 26 26" style="transform:rotate(${deg}deg)"><circle cx="13" cy="13" r="11" fill="#2563eb" stroke="#fff" stroke-width="2"/><path d="M13 5 L18 16 L13 13.5 L8 16 Z" fill="#fff"/></svg>`
+});
+const robotMarker = L.marker([0, 0], { icon: robotIcon(0), interactive: false, zIndexOffset: 1000 });
+const traceLine = L.polyline([], { color: "#2563eb", weight: 3, opacity: .55 }).addTo(map);
+const pathLine = L.polyline([], { color: "#16a34a", weight: 4, dashArray: "6 6" }).addTo(map);
+const wpLine = L.polyline([], { color: "#2563eb", weight: 2, dashArray: "3 6" }).addTo(map);
+const wpLayer = L.layerGroup().addTo(map);
+let ilkKonum = true;
+
+map.on("click", (e) => {
+  state.wps.push({ lat: +e.latlng.lat.toFixed(7), lon: +e.latlng.lng.toFixed(7) });
+  wpCiz();
+});
+map.on("dragstart", () => { if (state.follow) { state.follow = false; $("followBtn").classList.remove("on"); } });
+$("followBtn").onclick = () => {
+  state.follow = !state.follow; $("followBtn").classList.toggle("on", state.follow);
+  const t = state.tel; if (state.follow && t && gpsVar(t)) map.setView([t.lat, t.lon], Math.max(map.getZoom(), 18));
+};
+$("clearTraceBtn").onclick = async () => {
+  try { await post("/api/clear_trace"); traceLine.setLatLngs([]); toast("İz silindi"); } catch (e) { toast("İz silinemedi: " + e.message, true); }
+};
+
+function wpCiz() {
+  wpLayer.clearLayers();
+  state.wps.forEach((w, i) => {
+    const m = L.marker([w.lat, w.lon], { draggable: true,
+      icon: L.divIcon({ className: "", iconSize: [24, 24], iconAnchor: [12, 12], html: `<div class="wp-ico">${i + 1}</div>` }) });
+    m.on("dragend", () => { const p = m.getLatLng(); state.wps[i] = { lat: +p.lat.toFixed(7), lon: +p.lng.toFixed(7) }; wpCiz(); });
+    wpLayer.addLayer(m);
+  });
+  wpLine.setLatLngs(state.wps.map(w => [w.lat, w.lon]));
+  const ul = $("wpList"); ul.innerHTML = "";
+  state.wps.forEach((w, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="n">${i + 1}</span><span class="c">${w.lat.toFixed(6)}, ${w.lon.toFixed(6)}</span>
+      <button data-a="up" ${i === 0 ? "disabled" : ""} title="Yukarı">↑</button><button data-a="del" title="Sil">✕</button>`;
+    li.querySelector('[data-a="up"]').onclick = () => { [state.wps[i - 1], state.wps[i]] = [state.wps[i], state.wps[i - 1]]; wpCiz(); };
+    li.querySelector('[data-a="del"]').onclick = () => { state.wps.splice(i, 1); wpCiz(); };
+    ul.appendChild(li);
+  });
+  ul.hidden = !state.wps.length; $("wpEmpty").hidden = !!state.wps.length;
+}
+wpCiz();
+$("wpClearBtn").onclick = () => { state.wps = []; wpCiz(); };
+$("modSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.mod = b.dataset.mod; segSet($("modSeg"), "mod", state.mod); };
+
+async function eskiIziSil() { if ($("izTemizle").checked) { try { await post("/api/clear_trace"); traceLine.setLatLngs([]); } catch (e) {} } }
+$("sendBtn").onclick = async () => {
+  if (!state.wps.length) return toast("Önce haritaya nokta ekleyin", true);
+  if (state.stopped) return toast("STOP aktif: önce kaldırın", true);
+  const modAd = state.mod === "DUZ" ? "düz çizgi" : "planlayıcı";
+  if (!confirm(`${state.wps.length} noktalı görev (${modAd}) başlatılsın mı?`)) return;
+  try { await eskiIziSil(); await post("/api/mission", { waypoints: state.wps, mod: state.mod }); toast("Görev gönderildi"); }
+  catch (e) { toast("Görev gönderilemedi: " + e.message, true); }
+};
+$("cancelBtn").onclick = async () => { try { await post("/api/cancel"); toast("Görev iptal edildi"); } catch (e) { toast("İptal başarısız: " + e.message, true); } };
+$("icBtn").onclick = async () => {
+  const ileri = parseFloat($("icIleri").value) || 0, sol = parseFloat($("icSol").value) || 0;
+  if (state.stopped) return toast("STOP aktif: önce kaldırın", true);
+  if (!confirm(`Robot ${ileri} m ileri, ${sol} m sola otonom gidecek. Başlatılsın mı?`)) return;
+  try { await eskiIziSil(); await post("/api/ic_hedef", { ileri, sol, mod: state.mod }); toast("Göreli hedef gönderildi"); }
+  catch (e) { toast("Göreli hedef: " + e.message, true); }
+};
+
+// ---------------- STOP / kayit ----------------
+$("stopBtn").onclick = async () => {
+  try { await post("/api/stop", { islem: "stop" }); joyRelease(); toast("STOP verildi"); }
+  catch (e) { toast("STOP gönderilemedi: " + e.message, true); alert("STOP gönderilemedi! " + e.message); }
+};
+$("resumeBtn").onclick = async () => {
+  if (!confirm("STOP kaldırılsın mı? Robot kendiliğinden hareket etmez, yeni komut bekler.")) return;
+  try { await post("/api/stop", { islem: "devam" }); toast("STOP kaldırıldı"); } catch (e) { toast("STOP kaldırılamadı: " + e.message, true); }
+};
+$("recBtn").onclick = async () => {
+  const acik = !$("recBtn").classList.contains("on");
+  try { const r = await post("/api/kayit", { acik }); toast(acik ? "Kayıt başladı" : "Kayıt durdu: " + (r.dir || "").split("/").pop()); }
+  catch (e) { toast("Kayıt: " + e.message, true); }
+};
+
+// ---------------- telemetri ----------------
+const gpsVar = (t) => Number.isFinite(t.lat) && Number.isFinite(t.lon) && (Math.abs(t.lat) > 1e-6 || Math.abs(t.lon) > 1e-6);
+function chip(id, text, cls) {
+  const el = $(id); el.querySelector("b").textContent = text;
+  el.className = "chip" + (cls ? " " + cls : "");
+}
+const KAYNAK = { YOK: "yok", JOYSTICK: "joystick", NAV2: "otonom", STOP: "STOP", ALGI_KAYBI: "algı kaybı" };
+const CARP = { BEKLEMEDE: "beklemede", NORMAL: "normal", YAVAS: "yavaşlatıyor", DUR: "DURDURDU" };
+const DURUM = { MISSION_STARTED: "Görevde", MISSION_TAMAMLANDI: "Görev tamamlandı", MISSION_IPTAL: "Görev iptal",
+  MISSION_CANCELLED: "Görev iptal", "CANCELLING...": "İptal ediliyor", MISSION_BASARISIZ: "Görev başarısız", MISSION_REJECTED: "Görev reddedildi" };
+
+function uygula(t) {
+  state.tel = t;
+  const s = t.saglik || {};
+  // cipler
+  const k = s.kaynak || "-";
+  chip("chSurucu", KAYNAK[k] || k, k === "STOP" || k === "ALGI_KAYBI" ? "bad" : (k === "YOK" || k === "-" ? "" : "ok"));
+  const c = s.carpisma || "-";
+  chip("chCarp", CARP[c] || c, c === "DUR" ? "bad" : (c === "YAVAS" ? "warn" : (c === "NORMAL" ? "ok" : "")));
+  const a = s.algi || {};
+  if (a.durum === "OK") chip("chAlgi", a.en_yakin_m != null ? `${a.en_yakin_m} m` : "temiz", a.en_yakin_m != null && a.en_yakin_m < 1 ? "warn" : "ok");
+  else chip("chAlgi", a.durum ? "algı yok" : "-", a.durum ? "bad" : "");
+  const hz = (s.kamera_hz || {}).tarama || 0;
+  chip("chKam", `${hz} Hz`, hz >= 10 ? "ok" : (hz > 0 ? "warn" : "bad"));
+  const g = (t.gps_status && t.gps_status.str) || s.gps || "-";
+  chip("chGps", g === "No GPS" || g === "UNKNOWN" ? "yok" : g, /RTK FIX/i.test(g) ? "ok" : (/float|3D/i.test(g) ? "warn" : "bad"));
+  const vd = s.voltaj_dusuk_simdi, vo = s.voltaj_dusuk_oldu, tc = s.sicaklik_c;
+  chip("chPi", `${tc ?? "-"}°C${vd ? " · düşük voltaj" : ""}`, vd ? "bad" : ((vo || (tc || 0) > 75) ? "warn" : "ok"));
+  $("chPi").title = `Yük ${s.yuk ?? "-"} · boş disk ${s.disk_bos_gb ?? "-"} GB` + (vo ? " · voltaj düşmüştü" : "");
+  $("camHz").textContent = `tarama ${hz} Hz · renkli ${(s.kamera_hz || {}).rgb || 0} Hz`;
+
+  // STOP
+  if (t.stopped !== state.stopped) {
+    state.stopped = !!t.stopped;
+    $("stopBar").classList.toggle("on", state.stopped);
+    $("stopBtn").textContent = state.stopped ? "STOP ●" : "STOP";
+    setTimeout(() => map.invalidateSize(), 50);
+  }
+  // kayit
+  const kr = t.kayit || {};
+  $("recBtn").classList.toggle("on", !!kr.acik);
+  if (kr.acik) {
+    const dk = Math.floor(kr.sure_s / 60), sn = String(kr.sure_s % 60).padStart(2, "0");
+    $("recTxt").textContent = `${dk}:${sn} · ${kr.boyut_mb} MB` + (kr.bag_calisiyor ? "" : " · HATA");
+  } else $("recTxt").textContent = "Kayıt";
+  $("recBtn").title = `ros2 bag kaydı · boş disk ${s.disk_bos_gb ?? "-"} GB`;
+
+  // gorev ozeti
+  const gv = t.gorev || {}, pill = $("missionPill");
+  let txt = "", cls = "";
+  if (t.gorev_aktif) {
+    const p = ["Görevde"];
+    if (gv.kalan_nokta != null && gv.n) p.push(`nokta ${gv.n - gv.kalan_nokta}/${gv.n}`);
+    if (gv.kalan_m != null) p.push(`${gv.kalan_m} m kaldı`);
+    txt = p.join(" · "); cls = "ok";
+  } else if (DURUM[t.mission_state]) {
+    txt = DURUM[t.mission_state]; cls = t.mission_state === "MISSION_TAMAMLANDI" ? "ok" : "bad";
+  }
+  pill.hidden = !txt; pill.textContent = txt; pill.className = "missionpill " + cls;
+
+  // durum kartlari
+  $("sVx").textContent = `${fmt(t.vx, 2)} m/s`;
+  $("sEngel").textContent = a.en_yakin_m != null ? `${a.en_yakin_m} m` : (a.durum === "OK" ? "yok" : "-");
+  const var_ = gpsVar(t);
+  $("sYaw").textContent = var_ ? `${fmt(t.yaw_deg, 0)}°` : "-";
+  $("sKonum").textContent = var_ ? `${t.lat.toFixed(7)}, ${t.lon.toFixed(7)}` : "GPS konumu yok";
+
+  // harita
+  if (!haritaVar) { $("noGps").innerHTML = "Harita yüklenemedi (internet yok).<br>Diğer kontroller çalışır."; $("noGps").classList.add("on"); }
+  else $("noGps").classList.toggle("on", !var_ && !state.wps.length);
+  if (var_) {
+    if (!map.hasLayer(robotMarker)) robotMarker.addTo(map);
+    robotMarker.setLatLng([t.lat, t.lon]).setIcon(robotIcon(t.yaw_deg || 0));
+    if (ilkKonum) { map.setView([t.lat, t.lon], 19); ilkKonum = false; }
+    else if (state.follow) map.panTo([t.lat, t.lon], { animate: true, duration: 0.3 });
+  } else if (map.hasLayer(robotMarker)) robotMarker.remove();
+  if (t.iz_sifirla) traceLine.setLatLngs([]);
+  if (t.iz_ekle && t.iz_ekle.length) { const ll = traceLine.getLatLngs(); t.iz_ekle.forEach(p => ll.push(L.latLng(p[0], p[1]))); traceLine.setLatLngs(ll); }
+  pathLine.setLatLngs(Array.isArray(t.path) ? t.path.map(p => [p.lat, p.lon]) : []);
+
+  if (state.tab === "engel") radarCiz();
+}
+
+let ws = null, sonMesaj = 0;
+function baglan() {
+  $("conn").className = "dot warn";
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onopen = () => { $("conn").className = "dot ok"; traceLine.setLatLngs([]); };
+  ws.onmessage = (ev) => { sonMesaj = Date.now(); try { uygula(JSON.parse(ev.data)); } catch (e) { console.warn(e); } };
+  ws.onclose = () => { $("conn").className = "dot bad"; setTimeout(baglan, 1000); };
+}
+setInterval(() => { if (sonMesaj && Date.now() - sonMesaj > 2000) $("conn").className = "dot bad"; }, 1000);
+baglan();
+
+// ---------------- kamera ----------------
+function kameraAkisi() {
+  const img = $("camImg");
+  const ist = state.tab === "kamera" && !document.hidden ? `/api/camera/${state.cam}.mjpg?t=${Date.now()}` : "";
+  if (!ist) { if (img.getAttribute("src")) { img.removeAttribute("src"); } $("camPh").hidden = false; return; }
+  $("camPh").hidden = false; $("camPh").textContent = "Görüntü bekleniyor…";
+  img.onload = () => { $("camPh").hidden = true; };
+  img.onerror = () => { $("camPh").hidden = false; $("camPh").textContent = "Görüntü yok"; };
+  img.src = ist;
+}
+$("camSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.cam = b.dataset.cam; segSet($("camSeg"), "cam", state.cam); kameraAkisi(); };
+document.addEventListener("visibilitychange", () => { kameraAkisi(); if (document.hidden) joyRelease(); });
+
+// ---------------- radar (engel) ----------------
+const radar = $("radar");
+$("radarSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.radarR = +b.dataset.r; segSet($("radarSeg"), "r", state.radarR); radarCiz(); };
+function radarCiz() {
+  const dpr = window.devicePixelRatio || 1, W = radar.clientWidth;
+  if (!W) return;
+  if (radar.width !== W * dpr) { radar.width = W * dpr; radar.height = W * dpr; }
+  const g = radar.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, W);
+  const cs = getComputedStyle(document.documentElement), R = state.radarR;
+  const cx = W / 2, cy = W * 0.62, sc = (W * 0.56) / R;      // robot asagida: ileri daha cok gorunur
+  g.strokeStyle = cs.getPropertyValue("--line"); g.fillStyle = cs.getPropertyValue("--mut"); g.font = "11px system-ui"; g.lineWidth = 1;
+  for (let r = 1; r <= R; r += (R > 5 ? 2 : 1)) {
+    g.beginPath(); g.arc(cx, cy, r * sc, 0, Math.PI * 2); g.stroke(); g.fillText(`${r} m`, cx + 4, cy - r * sc - 3);
+  }
+  // kamera gorus konisi (~80 derece)
+  g.fillStyle = "rgba(37,99,235,.07)"; g.beginPath(); g.moveTo(cx, cy);
+  g.arc(cx, cy, R * sc * 1.3, -Math.PI / 2 - 0.70, -Math.PI / 2 + 0.70); g.closePath(); g.fill();
+  // robot govdesi (0.86 x 0.58 m)
+  g.fillStyle = cs.getPropertyValue("--acc"); g.globalAlpha = .85;
+  g.fillRect(cx - 0.29 * sc, cy - 0.43 * sc, 0.58 * sc, 0.86 * sc); g.globalAlpha = 1;
+  const pts = (state.tel && state.tel.engel) || [];
+  for (const [x, y] of pts) {
+    const r = Math.hypot(x, y); if (r > R * 1.3) continue;
+    g.fillStyle = r < 1 ? "#dc2626" : (r < 2 ? "#d97706" : "#0891b2");
+    g.beginPath(); g.arc(cx - y * sc, cy - x * sc, 2.6, 0, Math.PI * 2); g.fill();
+  }
+}
+window.addEventListener("resize", () => { if (state.tab === "engel") radarCiz(); });
+
+// ---------------- joystick ----------------
+const joy = $("joy"), knob = $("knob");
+const maxLin = () => parseFloat($("maxLin").value), maxAng = () => parseFloat($("maxAng").value);
+function hizYaz() { $("maxLinO").textContent = `${maxLin().toFixed(1)} m/s`; $("maxAngO").textContent = `${maxAng()}°/s`; }
+$("maxLin").oninput = hizYaz; $("maxAng").oninput = hizYaz; hizYaz();
+let cmd = { lin: 0, ang: 0 }, gonderTimer = null, surukle = null;
+function gonder() { post("/api/cmd_vel_joy", { linear: cmd.lin, angular: cmd.ang }).catch(() => {}); }
+function surusBasla() { if (!gonderTimer) { gonder(); gonderTimer = setInterval(gonder, 100); } }
+function joyRelease() {
+  const aktif = gonderTimer || surukle !== null;
+  surukle = null; joy.classList.remove("drag"); knob.style.transform = "";
+  cmd = { lin: 0, ang: 0 };
+  if (gonderTimer) { clearInterval(gonderTimer); gonderTimer = null; }
+  if (aktif) post("/api/cmd_vel_joy", { linear: 0, angular: 0 }).catch(() => {});
+  $("joyOut").textContent = "Bırakınca robot yumuşakça durur. Klavye: W A S D, boşluk = dur.";
+}
+function joyMove(e) {
+  const r = joy.getBoundingClientRect(), max = r.width / 2 - 37;
+  let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy); if (d > max) { dx *= max / d; dy *= max / d; }
+  knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  const nx = dx / max, ny = -dy / max;
+  cmd = { lin: +(ny * maxLin()).toFixed(2), ang: +(-nx * maxAng()).toFixed(1) };
+  $("joyOut").textContent = `ileri ${cmd.lin} m/s · dönüş ${cmd.ang}°/s`;
+}
+joy.addEventListener("pointerdown", (e) => {
+  if (state.stopped) { toast("STOP aktif", true); return; }
+  surukle = e.pointerId; joy.setPointerCapture(e.pointerId); joy.classList.add("drag"); joyMove(e); surusBasla();
+});
+joy.addEventListener("pointermove", (e) => { if (e.pointerId === surukle) joyMove(e); });
+["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => joy.addEventListener(ev, (e) => { if (e.pointerId === surukle) joyRelease(); }));
+window.addEventListener("blur", joyRelease);
+
+// klavye (yalniz Surus sekmesinde)
+const TUS = { KeyW: "w", ArrowUp: "w", KeyS: "s", ArrowDown: "s", KeyA: "a", ArrowLeft: "a", KeyD: "d", ArrowRight: "d" };
+const basili = new Set();
+function klavye() {
+  if (surukle !== null) return;
+  const f = (basili.has("w") ? 1 : 0) - (basili.has("s") ? 1 : 0), s = (basili.has("a") ? 1 : 0) - (basili.has("d") ? 1 : 0);
+  if (!basili.size) return joyRelease();
+  cmd = { lin: +(f * maxLin()).toFixed(2), ang: +(s * maxAng()).toFixed(1) };
+  $("joyOut").textContent = `ileri ${cmd.lin} m/s · dönüş ${cmd.ang}°/s`;
+  surusBasla();
+}
+window.addEventListener("keydown", (e) => {
+  if (state.tab !== "surus" || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); basili.clear(); joyRelease(); return; }
+  const k = TUS[e.code]; if (!k) return;
+  e.preventDefault(); if (state.stopped) return;
+  if (!basili.has(k)) { basili.add(k); klavye(); }
+});
+window.addEventListener("keyup", (e) => { const k = TUS[e.code]; if (k && basili.delete(k)) klavye(); });
+</script>
 </body>
-
 </html>

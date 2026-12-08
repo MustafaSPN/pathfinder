@@ -11,6 +11,8 @@ ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_
 
 # OAK kamera + engel taramasi (oak.launch.py). Kapatmak icin: OAK=0 ./rover_launch.sh
 OAK="${OAK:-1}"
+# Canli harita (RTAB-Map). Kapatmak icin: HARITA=0 ./rover_launch.sh
+HARITA="${HARITA:-1}"
 
 # Her pencerenin ciktisi buraya yazilir (sonradan inceleme icin)
 LOGDIR="$HOME/ros2_ws/kayitlar/loglar/$(date +%Y%m%d_%H%M%S)"
@@ -18,7 +20,7 @@ pencere_log() { tmux pipe-pane -o "cat >> $LOGDIR/$1.log"; }
 # ---------------
 
 # Konteynerdeki rover surecleri (tmux kapansa bile bunlar yasamaya devam eder)
-SURECLER="ros2 launch|ros2 run|ros2 bag|micro_ros_agent|uvicorn|telefon_pilot"
+SURECLER="ros2 launch|ros2 run|ros2 bag|micro_ros_agent|uvicorn"
 
 calisanlar() {
     docker exec $CONTAINER pgrep -af "$SURECLER" 2>/dev/null | grep -v pgrep
@@ -126,15 +128,18 @@ tmux send-keys "python3 -m uvicorn app:app --host 0.0.0.0 --port 8000 --timeout-
 
 
 # ---------------------------------------------------------
-# 5. PENCERE: Telefon pilotu (kamera ile surus; web'den acilmadikca robotu surmez)
+# 5. PENCERE: Canli harita (RTAB-Map: kamera + teker/IMU). Kapatmak icin: HARITA=0 ./rover_launch.sh
+#    Her calistirmada yeni veritabani kayitlar/harita/canli_<zaman>.db; GPS/Nav2'ye karismaz.
 # ---------------------------------------------------------
 tmux split-window -v
 
-pencere_log 5_telefon
-tmux send-keys "docker exec -it $CONTAINER bash" C-m
-sleep $DELAY
-tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
-tmux send-keys "python3 apps/telefon_pilot/telefon_pilot.py" C-m
+pencere_log 5_harita
+if [ "$HARITA" = "1" ]; then
+    tmux send-keys "docker exec -it $CONTAINER bash" C-m
+    sleep $DELAY
+    tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
+    tmux send-keys "ros2 launch rover_bringup rtabmap.launch.py yeni:=true db:=/root/ros2_ws/kayitlar/harita/canli_$(date +%Y%m%d_%H%M%S).db" C-m
+fi
 
 
 # ---------------------------------------------------------

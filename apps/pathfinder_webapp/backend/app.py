@@ -23,12 +23,12 @@ from datetime import datetime
 
 from robot_localization.srv import FromLL, ToLL
 from geographic_msgs.msg import GeoPoint
-from sensor_msgs.msg import NavSatFix,Imu,NavSatStatus,PointCloud2,Image,CameraInfo,LaserScan,CompressedImage
+from sensor_msgs.msg import NavSatFix, Imu, NavSatStatus, Image, CameraInfo, LaserScan, CompressedImage
 from nav_msgs.msg import Odometry, Path as NavPath
 from geometry_msgs.msg import Twist,PoseStamped
 from nav2_msgs.action import NavigateThroughPoses, FollowPath
 from visualization_msgs.msg import Marker, MarkerArray
-from std_msgs.msg import Bool, String
+from std_msgs.msg import String
 
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
 
@@ -141,23 +141,6 @@ class WebBridgeNode(Node):
 
         self._mission_state: str = "IDLE"
 
-        # --- Lidar 2B engel katmani ---
-        # Abonelik SADECE lidar sekmesi acikken kurulur (ws_lidar client sayaci);
-        # yoksa 10Hz x 2.4MB PointCloud2 deserializasyonu Pi'de bosuna CPU yakar.
-        self.lidar_topic = self.declare_parameter("lidar_topic", "/lidar_points").value
-        # Sensore gore yukseklik filtresi: zemin donusunu at, engel bandini tut.
-        # Lidar montaj yuksekligine gore ayarlanmali (z=0 sensor duzlemi).
-        self._lidar_z_min = float(self.declare_parameter("lidar_z_min", -0.3).value)
-        self._lidar_z_max = float(self.declare_parameter("lidar_z_max", 1.2).value)
-        self._lidar_bins = 360           # 1 derece cozunurluk
-        self._lidar_min_range = 0.5      # arac gövdesi/yakin donusler
-        self._lidar_max_range = 30.0
-        self._lidar_sub = None
-        self._lidar_clients = 0
-        self._lidar_last_proc = 0.0
-        self._lidar_scan: Optional[List[float]] = None
-        self._lidar_ts: Optional[float] = None
-
         self.create_subscription(NavSatFix, self.gps_topic, self._on_gps, 10)
         self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
         self.create_subscription(Imu, self.heading_topic, self._on_heading, 10)  # just to keep the topic alive
@@ -172,21 +155,17 @@ class WebBridgeNode(Node):
         self._oak_k = None  # depth intrinsics (fx, fy, cx, cy)
         self.create_subscription(CameraInfo, '/oak/stereo/camera_info',
                                  lambda m: setattr(self, '_oak_k', (m.k[0], m.k[4], m.k[2], m.k[5])), cam_qos)
-        self.create_subscription(Image, '/oak/stereo/image_raw',
-                                 lambda m: self._cam_frame('depth', m), cam_qos)
+        # Ham derinlik (128 KB x 15 Hz) yalniz web'de derinlik goruntusu acikken dinlenir
+        self._cam_qos = cam_qos
+        self._depth_sub = None
+        self._depth_izleyici = 0
         self.cmd_pub = self.create_publisher(Twist, self.cmd_vel_topic, 10)
         self.cmd_vel_joy_pub = self.create_publisher(Twist, '/cmd_vel_joy', 10)
-
-        # Telefon kokpiti (apps/telefon_pilot): durumu goster, surus iznini ver/al
-        self._telefon: Optional[Dict[str, Any]] = None
-        self._telefon_ts: Optional[float] = None
-        self.create_subscription(String, '/telefon/pilot', self._on_telefon, 10)
-        self.telefon_izin_pub = self.create_publisher(Bool, '/telefon/surus_izni', 10)
 
         # --- Saha durumu (2026-12-02): kim suruyor, carpisma korumasi, kamera, Pi sagligi ---
         # twist_mux girisleri: (ad, topic, oncelik, timeout) -- twist_mux.yaml ile ayni
         self._mux_inputs = [("STOP", "/cmd_vel_stop", 100, 1.0), ("JOYSTICK", "/cmd_vel_joy", 20, 0.5),
-                            ("TELEFON", "/cmd_vel_telefon", 15, 0.5), ("ALGI_KAYBI", "/cmd_vel_algi", 12, 0.5),
+                            ("ALGI_KAYBI", "/cmd_vel_algi", 12, 0.5),
                             ("NAV2", "/cmd_vel", 10, 0.5)]
         self._mux_ts: Dict[str, float] = {}
         for ad, top, _, _ in self._mux_inputs:
@@ -498,57 +477,16 @@ class WebBridgeNode(Node):
                 "sure_s": int(time.time() - self._kayit_t0), "boyut_mb": round(boyut / 1e6, 1),
                 "bag_calisiyor": self._kayit_proc is not None}
 
-    def lidar_client_add(self):
-        self._lidar_clients += 1
-        if self._lidar_sub is None:
-            qos = QoSProfile(depth=1,
-                             reliability=ReliabilityPolicy.BEST_EFFORT,
-                             history=HistoryPolicy.KEEP_LAST)
-            self._lidar_sub = self.create_subscription(
-                PointCloud2, self.lidar_topic, self._on_lidar, qos)
-            self.get_logger().info("Lidar aboneligi acildi (web client bagli).")
-
-    def lidar_client_remove(self):
-        self._lidar_clients = max(0, self._lidar_clients - 1)
-        if self._lidar_clients == 0 and self._lidar_sub is not None:
-            self.destroy_subscription(self._lidar_sub)
-            self._lidar_sub = None
-            self._lidar_scan = None
-            self._lidar_ts = None
-            self.get_logger().info("Lidar aboneligi kapatildi (client kalmadi).")
-
-    def _on_lidar(self, msg: PointCloud2):
-        now = time.monotonic()
-        if now - self._lidar_last_proc < 0.2:  # en fazla 5 Hz isle
-            return
-        self._lidar_last_proc = now
-        try:
-            offs = {f.name: f.offset for f in msg.fields}
-            dtype = np.dtype({'names': ['x', 'y', 'z'],
-                              'formats': ['<f4', '<f4', '<f4'],
-                              'offsets': [offs['x'], offs['y'], offs['z']],
-                              'itemsize': msg.point_step})
-            pts = np.frombuffer(msg.data, dtype=dtype)
-            x, y, z = pts['x'], pts['y'], pts['z']
-
-            m = (np.isfinite(x) & np.isfinite(y)
-                 & (z >= self._lidar_z_min) & (z <= self._lidar_z_max))
-            x, y = x[m], y[m]
-            r = np.hypot(x, y)
-            m2 = (r >= self._lidar_min_range) & (r <= self._lidar_max_range)
-            x, y, r = x[m2], y[m2], r[m2]
-
-            # Polar histogram: her 1 derecelik dilimde en yakin donus.
-            # Bin i acisi: -pi + (i+0.5)*2pi/N (ROS: x ileri, y sol, CCW)
-            nb = self._lidar_bins
-            idx = ((np.arctan2(y, x) + np.pi) / (2.0 * np.pi) * nb).astype(np.int32) % nb
-            scan = np.full(nb, np.inf, dtype=np.float32)
-            np.minimum.at(scan, idx, r)
-            scan[~np.isfinite(scan)] = 0.0  # 0 = o yonde engel yok
-            self._lidar_scan = [round(float(v), 2) for v in scan]
-            self._lidar_ts = time.time()
-        except Exception as e:
-            self.get_logger().warn(f"Lidar isleme hatasi: {e}")
+    def derinlik_izle(self, acik: bool):
+        """Derinlik goruntusu izleyici sayaci: ilk izleyicide abone ol, sonuncusu gidince birak."""
+        self._depth_izleyici = max(0, self._depth_izleyici + (1 if acik else -1))
+        if self._depth_izleyici and self._depth_sub is None:
+            self._depth_sub = self.create_subscription(Image, '/oak/stereo/image_raw',
+                                                       lambda m: self._cam_frame('depth', m), self._cam_qos)
+        elif not self._depth_izleyici and self._depth_sub is not None:
+            self.destroy_subscription(self._depth_sub)
+            self._depth_sub = None
+            self._cam.pop('depth', None)
 
     def _on_heading(self, msg: Imu):
         q = msg.orientation
@@ -667,8 +605,7 @@ class WebBridgeNode(Node):
             "mission_state": self._mission_state,
             "stopped": self._stopped,
             "gorev_aktif": self._current_goal_handle is not None,
-            "telefon": self._telefon_durum(),
-            "trace": self._trace,  # tam iz; silme sadece Clear butonu ile
+            "iz_n": len(self._trace),  # iz noktalari ws'de artimli gider (ws_endpoint)
             "path": self._current_path_ll,
             "saglik": self._saglik,
             "engel": self._engel_noktalari(),
@@ -677,26 +614,8 @@ class WebBridgeNode(Node):
                       **self._mission_fb},
         }
 
-    def _on_telefon(self, msg: String):
-        try:
-            self._telefon = json.loads(msg.data)
-            self._telefon_ts = time.time()
-        except ValueError:
-            pass
-
-    def _telefon_durum(self) -> Optional[Dict[str, Any]]:
-        """Telefon pilotunun son durumu; pilot calismiyorsa None."""
-        if self._telefon is None or self._telefon_ts is None or time.time() - self._telefon_ts > 2.0:
-            return None
-        return self._telefon
-
-    def set_telefon_surus(self, acik: bool):
-        self.telefon_izin_pub.publish(Bool(data=bool(acik)))
-        self.get_logger().warn(f"Telefon surusu {'ACIK' if acik else 'KAPALI'}")
-
     def emergency_stop(self):
         """Engage emergency stop: publish zero cmd_vel immediately and start continuous publishing."""
-        self.set_telefon_surus(False)
         msg = Twist()
         # publish immediate few messages for robustness
         for _ in range(5):
@@ -1203,14 +1122,20 @@ async def camera_mjpeg(kind: str):
 
     async def gen():
         last = None
-        while True:
-            item = ros_node._cam.get(kind) if ros_node else None
-            if item and item[1] != last:
-                last = item[1]
-                jpg = await asyncio.get_event_loop().run_in_executor(None, _image_to_jpeg, item[0])
-                if jpg:
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-            await asyncio.sleep(0.1)  # max 10 fps
+        if kind == "depth":
+            ros_node.derinlik_izle(True)
+        try:
+            while True:
+                item = ros_node._cam.get(kind) if ros_node else None
+                if item and item[1] != last:
+                    last = item[1]
+                    jpg = await asyncio.get_event_loop().run_in_executor(None, _image_to_jpeg, item[0])
+                    if jpg:
+                        yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+                await asyncio.sleep(0.1)  # en fazla 10 fps
+        finally:
+            if kind == "depth":
+                ros_node.derinlik_izle(False)
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
@@ -1223,58 +1148,23 @@ async def camera_status():
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    """5 Hz telemetri. Iz her seferinde tamami degil, yalniz yeni noktalari gider ('iz_ekle');
+    iz silinince 'iz_sifirla' ile bastan. (Eskiden 20000 noktalik iz 10 Hz'de tamamen gidiyordu.)"""
     await ws.accept()
+    gonderilen = 0
     try:
         while True:
-            await asyncio.sleep(0.1)  # 10 Hz
-            await ws.send_json(ros_node.telemetry())
+            t = ros_node.telemetry()
+            iz = ros_node._trace
+            if len(iz) < gonderilen:
+                gonderilen = 0
+                t["iz_sifirla"] = True
+            t["iz_ekle"] = [[round(q["lat"], 7), round(q["lon"], 7)] for q in iz[gonderilen:]]
+            gonderilen = len(iz)
+            await ws.send_json(t)
+            await asyncio.sleep(0.2)
     except Exception:
         pass
-
-
-@app.websocket("/ws_lidar")
-async def ws_lidar_endpoint(ws: WebSocket):
-    await ws.accept()
-    ros_node.lidar_client_add()
-
-    async def rx_config():
-        # Istemciden canli filtre ayari: {"z_min": ..., "z_max": ...}
-        # (zemin donusu filtresi; sensor yerde/montajda farkli deger ister)
-        while True:
-            data = await ws.receive_json()
-            if "z_min" in data:
-                ros_node._lidar_z_min = float(data["z_min"])
-            if "z_max" in data:
-                ros_node._lidar_z_max = float(data["z_max"])
-
-    rx_task = asyncio.get_event_loop().create_task(rx_config())
-    try:
-        while True:
-            await asyncio.sleep(0.2)  # 5 Hz
-            age = (time.time() - ros_node._lidar_ts) if ros_node._lidar_ts else None
-            ranges, source = ros_node._lidar_scan, "lidar"
-            bins = ros_node._lidar_bins
-            if age is None or age > 2.0:
-                oak = ros_node.oak_scan()
-                if oak is not None:
-                    ranges, source = oak, "oak"
-                    bins = len(oak)
-                    age = time.time() - ros_node._oak_scan_ts
-            await ws.send_json({
-                "source": source,
-                "ranges": ranges,
-                "bins": bins,
-                "min_range": ros_node._lidar_min_range,
-                "max_range": ros_node._lidar_max_range,
-                "z_min": ros_node._lidar_z_min,
-                "z_max": ros_node._lidar_z_max,
-                "age_s": round(age, 2) if age is not None else None,
-            })
-    except Exception:
-        pass
-    finally:
-        rx_task.cancel()
-        ros_node.lidar_client_remove()
 
 
 @app.post("/api/stop")
@@ -1329,14 +1219,6 @@ async def api_cancel():
 async def api_clear_trace():
     if ros_node:
         ros_node.clear_trace()
-    return {"ok": True}
-
-
-@app.post("/api/telefon_surus")
-async def api_telefon_surus(payload: Dict[str, Any]):
-    if ros_node._telefon_durum() is None and payload.get("acik"):
-        return {"ok": False, "error": "telefon pilotu calismiyor"}
-    ros_node.set_telefon_surus(bool(payload.get("acik", False)))
     return {"ok": True}
 
 
