@@ -90,17 +90,18 @@ class H(Node):
         v, u = np.nonzero((D > 0.2) & (D < 8.0)); z = D[v, u]
         P = np.stack([(u - cx) * z / fx, (v - cy) * z / fy, z], 1) @ R.T + t
         K = self.rinfo.k; W, Hh = self.rinfo.width, self.rinfo.height
-        ok = P[:, 2] > 0.1; P = P[ok]
-        # derinlik 320x200 -> rgb 640x400: her nokta 2x2 piksele yayilir
-        pu = (K[0] * P[:, 0] / P[:, 2] + K[2]); pv = (K[4] * P[:, 1] / P[:, 2] + K[5])
-        out = np.full((Hh, W), np.inf, np.float32)
+        P = P[P[:, 2] > 0.1]
+        # RGB'nin yarim cozunurlugunde (derinlikle ayni nokta yogunlugu) tek geciste z-tamponu, sonra 2x buyut
         s = max(1, int(round(W / d.width)))
-        for du in range(s):
-            for dv in range(s):
-                iu = (pu + du - (s - 1) / 2).astype(int); iv = (pv + dv - (s - 1) / 2).astype(int)
-                g = (iu >= 0) & (iu < W) & (iv >= 0) & (iv < Hh)
-                np.minimum.at(out, (iv[g], iu[g]), P[g, 2])
-        out[~np.isfinite(out)] = 0
+        w2, h2 = W // s, Hh // s
+        iu = ((K[0] * P[:, 0] / P[:, 2] + K[2]) / s).astype(np.int32)
+        iv = ((K[4] * P[:, 1] / P[:, 2] + K[5]) / s).astype(np.int32)
+        g = (iu >= 0) & (iu < w2) & (iv >= 0) & (iv < h2)
+        iu, iv, z = iu[g], iv[g], P[g, 2]
+        o = np.argsort(-z)  # uzaktan yakina: ayni piksele son yazilan (en yakin) kalir
+        small = np.zeros((h2, w2), np.float32)
+        small[iv[o], iu[o]] = z[o]
+        out = cv2.resize(small, (W, Hh), interpolation=cv2.INTER_NEAREST)
         self.publish(r, (out * 1000).astype(np.uint16))
 
     def publish(self, r, dep):
