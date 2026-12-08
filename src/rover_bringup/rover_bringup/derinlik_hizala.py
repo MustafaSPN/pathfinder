@@ -36,6 +36,7 @@ class H(Node):
         self.n = 0
         self.max_hz = float(self.declare_parameter('max_hz', 3.0).value)
         self.son = 0.0
+        self.ayni = None
 
     @staticmethod
     def st(m):
@@ -72,7 +73,19 @@ class H(Node):
             self.T = (qm(tr.transform.rotation), np.array([tr.transform.translation.x, tr.transform.translation.y, tr.transform.translation.z]))
             self.get_logger().info(f'{d.header.frame_id} -> {self.rinfo.header.frame_id} t={self.T[1]}')
         R, t = self.T
-        D = np.frombuffer(d.data, np.uint8).reshape(d.height, d.step).view(np.uint16)[:, :d.width].astype(np.float32) * 0.001
+        Draw = np.frombuffer(d.data, np.uint8).reshape(d.height, d.step).view(np.uint16)[:, :d.width]
+        if self.ayni is None:
+            kd, kr = self.dinfo.k, self.rinfo.k
+            sx, sy = self.rinfo.width / d.width, self.rinfo.height / d.height
+            self.ayni = bool(np.allclose(R, np.eye(3), atol=1e-4) and np.allclose(t, 0, atol=1e-4)
+                             and abs(kd[0] * sx - kr[0]) < 1.0 and abs(kd[2] * sx - kr[2]) < 2.0
+                             and abs(kd[4] * sy - kr[4]) < 1.0 and abs(kd[5] * sy - kr[5]) < 2.0)
+            self.get_logger().info(f'derinlik RGB ile ayni cercevede: {self.ayni} (yalniz buyutme)')
+        if self.ayni:
+            # surucu derinligi zaten RGB'ye hizali veriyor: en yakin komsu buyutme yeterli (ucuz)
+            self.publish(r, cv2.resize(Draw, (self.rinfo.width, self.rinfo.height), interpolation=cv2.INTER_NEAREST))
+            return
+        D = Draw.astype(np.float32) * 0.001
         k = self.dinfo.k; fx, fy, cx, cy = k[0], k[4], k[2], k[5]
         v, u = np.nonzero((D > 0.2) & (D < 8.0)); z = D[v, u]
         P = np.stack([(u - cx) * z / fx, (v - cy) * z / fy, z], 1) @ R.T + t
@@ -88,9 +101,13 @@ class H(Node):
                 g = (iu >= 0) & (iu < W) & (iv >= 0) & (iv < Hh)
                 np.minimum.at(out, (iv[g], iu[g]), P[g, 2])
         out[~np.isfinite(out)] = 0
+        self.publish(r, (out * 1000).astype(np.uint16))
+
+    def publish(self, r, dep):
+        Hh, W = dep.shape
         dm = Image(); dm.header = r.header; dm.header.frame_id = self.rinfo.header.frame_id
         dm.height, dm.width, dm.encoding, dm.step = Hh, W, '16UC1', W * 2
-        dm.data = (out * 1000).astype(np.uint16).tobytes()
+        dm.data = dep.tobytes()
         img = cv2.imdecode(np.frombuffer(r.data, np.uint8), cv2.IMREAD_COLOR)
         im = Image(); im.header = dm.header; im.height, im.width = img.shape[:2]; im.encoding = 'bgr8'
         im.step = im.width * 3; im.data = img.tobytes()
