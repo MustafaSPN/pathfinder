@@ -1,6 +1,7 @@
 """OAK derinligini RGB kamerasinin cozunurlugune ve cercevesine tasir -> RTAB-Map icin rgb + kayitli derinlik.
 Yayin: /reg/rgb (bgr8), /reg/depth (16UC1, mm), /reg/camera_info, hepsi ayni zaman damgasiyla.
 max_hz (varsayilan 3): RTAB-Map saniyede 2 kare isledigi icin 15 Hz'in hepsini cevirmeye gerek yok (CPU)."""
+import array
 import collections
 import cv2
 import numpy as np
@@ -17,6 +18,13 @@ def qm(q):
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def hizli(a):
+    # rclpy'de bytes atamak eleman eleman denetlenir (768 KB icin ~180 ms); array.array dogrudan gecer (~3 ms)
+    b = array.array('B')
+    b.frombytes(np.ascontiguousarray(a).tobytes())
+    return b
 
 
 class H(Node):
@@ -108,10 +116,10 @@ class H(Node):
         Hh, W = dep.shape
         dm = Image(); dm.header = r.header; dm.header.frame_id = self.rinfo.header.frame_id
         dm.height, dm.width, dm.encoding, dm.step = Hh, W, '16UC1', W * 2
-        dm.data = dep.tobytes()
+        dm.data = hizli(dep)
         img = cv2.imdecode(np.frombuffer(r.data, np.uint8), cv2.IMREAD_COLOR)
         im = Image(); im.header = dm.header; im.height, im.width = img.shape[:2]; im.encoding = 'bgr8'
-        im.step = im.width * 3; im.data = img.tobytes()
+        im.step = im.width * 3; im.data = hizli(img)
         ci = self.rinfo; ci.header = dm.header
         self.p_rgb.publish(im); self.p_dep.publish(dm); self.p_inf.publish(ci)
         self.n += 1
