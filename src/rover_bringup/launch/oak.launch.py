@@ -2,7 +2,7 @@
 
 Kamera konumu base_link'e gore (olculer 2026-12-02):
   rover 0.85 x 0.56 m, kamera onde, yerden ~0.60 m.
-  base_link yerden ~0.131 m; lens yerden 58 cm -> cam_pos_z = 0.449. Lens merkezden ~0.46 ileride, 0.10 sagda (docs/rover_teknik_cizim.html).
+  base_link yerden ~0.131 m; lens yerden 58 cm -> cam_pos_z = 0.449. Lens kutu onunden 7 cm disarida (merkezden 0.32 ileride), 0.10 sagda (docs/rover_teknik_cizim.html).
   cam_pitch (+ = asagi bakar) zeminden olculup guncellenir.
 
 Kullanim: ros2 launch rover_bringup oak.launch.py [cam_pitch:=0.2]
@@ -23,7 +23,7 @@ def generate_launch_description():
     lc = LaunchConfiguration
     args = [
         DeclareLaunchArgument('params_file', default_value=os.path.join(bringup, 'config', 'oak.yaml')),
-        DeclareLaunchArgument('cam_pos_x', default_value='0.46'),
+        DeclareLaunchArgument('cam_pos_x', default_value='0.32'),
         DeclareLaunchArgument('cam_pos_y', default_value='-0.10'),
         DeclareLaunchArgument('cam_pos_z', default_value='0.449'),
         DeclareLaunchArgument('cam_pitch', default_value='0.0'),
