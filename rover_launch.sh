@@ -5,9 +5,13 @@ SESSION="rover_mission"
 CONTAINER="ros2_humble"
 DELAY=5
 
+# RTK duzeltmesi (NTRIP). Hesap ayni anda tek baglantiya izin verir; baska yerde kullanilirken 0.
+# Acmak icin: NTRIP=1 ./rover_launch.sh   (2026-12-09: hesap baska yerde kullaniliyor -> varsayilan 0)
+NTRIP="${NTRIP:-0}"
+
 # HER PENCERE ICIN GECERLI ROS AYARLARI (BURAYA EKLENDI)
 # Bu komut zinciri her pane acildiginda calisacak
-ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_ID=0 && export ROS_LOCALHOST_ONLY=0"
+ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_ID=0 && export ROS_LOCALHOST_ONLY=0 && export NTRIP=$NTRIP"
 
 # OAK kamera + engel taramasi (oak.launch.py). Kapatmak icin: OAK=0 ./rover_launch.sh
 OAK="${OAK:-1}"
@@ -66,7 +70,7 @@ fi
 # Eski session varsa temizle
 tmux kill-session -t $SESSION 2>/dev/null
 
-echo "Rover Sistemleri Baslatiliyor... (OAK=$OAK, loglar: $LOGDIR)"
+echo "Rover Sistemleri Baslatiliyor... (OAK=$OAK, NTRIP=$NTRIP, loglar: $LOGDIR)"
 mkdir -p "$LOGDIR"
 
 # ---------------------------------------------------------

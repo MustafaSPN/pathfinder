@@ -10,7 +10,11 @@ NTRIP_SECRETS = os.path.expanduser(os.environ.get('NTRIP_SECRETS', '~/ros2_ws/nt
 
 
 def ntrip_hesabi():
-    """(kullanici, sifre) ya da dosya yoksa None -> NTRIP kapali calisir (RTK yok, GPS calisir)."""
+    """(kullanici, sifre) ya da dosya yoksa None -> NTRIP kapali calisir (RTK yok, GPS calisir).
+    NTRIP=0 ortam degiskeni de kapatir (hesap baska yerde kullanilirken; tek oturum izinli)."""
+    if os.environ.get('NTRIP', '1') == '0':
+        print("[rover.launch] NTRIP=0 -> NTRIP kapali (RTK duzeltmesi yok, GPS tek basina calisir)")
+        return None
     try:
         with open(NTRIP_SECRETS) as f:
             d = yaml.safe_load(f)
