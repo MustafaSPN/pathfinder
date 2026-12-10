@@ -17,6 +17,7 @@ setup(
         (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml') + glob('config/*.xml')),
         (os.path.join('share', package_name, 'urdf'), glob('urdf/*.urdf')),
+        (os.path.join('share', package_name, 'models'), glob('models/*.onnx')),
         # -------------------------
     ],
     install_requires=['setuptools'],
@@ -33,6 +34,8 @@ setup(
             'set_datum_auto = rover_bringup.set_datum_auto:main',
             'oak_scan = rover_bringup.oak_scan:main',
             'derinlik_hizala = rover_bringup.derinlik_hizala:main',
+            'road_perception = rover_bringup.road_perception:main',
+            'person_follower = rover_bringup.person_follower:main',
         ],
     },
 )

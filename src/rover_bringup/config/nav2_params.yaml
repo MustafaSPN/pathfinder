@@ -125,7 +125,7 @@ global_costmap:
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
-        observation_sources: oak
+        observation_sources: oak road
         oak:
           topic: /oak/scan
           data_type: "LaserScan"
@@ -137,6 +137,17 @@ global_costmap:
           obstacle_max_range: 5.0
           max_obstacle_height: 2.0
           expected_update_rate: 1.0
+        road:
+          topic: /road_perception/scan
+          data_type: "LaserScan"
+          clearing: true
+          marking: true
+          inf_is_valid: true
+          raytrace_max_range: 4.0
+          raytrace_min_range: 1.0
+          obstacle_max_range: 4.0
+          max_obstacle_height: 2.0
+          expected_update_rate: 0.0
 
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -167,7 +178,7 @@ local_costmap:
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
-        observation_sources: oak
+        observation_sources: oak road
         oak:
           topic: /oak/scan
           data_type: "LaserScan"
@@ -179,6 +190,17 @@ local_costmap:
           obstacle_max_range: 5.0
           max_obstacle_height: 2.0
           expected_update_rate: 1.0
+        road:
+          topic: /road_perception/scan
+          data_type: "LaserScan"
+          clearing: true
+          marking: true
+          inf_is_valid: true
+          raytrace_max_range: 4.0
+          raytrace_min_range: 1.0
+          obstacle_max_range: 4.0
+          max_obstacle_height: 2.0
+          expected_update_rate: 0.0
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"

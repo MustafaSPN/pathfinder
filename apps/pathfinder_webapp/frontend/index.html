@@ -31,7 +31,6 @@
   button.ghost { background: transparent; }
   input[type=number], select { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--panel); min-width: 0; }
 
-  /* ---- ust cubuk ---- */
   .bar { position: sticky; top: 0; z-index: 1000; display: flex; align-items: center; gap: 10px;
          height: var(--bar-h); padding: 0 12px; padding-top: env(safe-area-inset-top);
          background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -59,7 +58,6 @@
   .stopbar.on { display: flex; }
   .stopbar button { background: #fff; color: var(--bad); border: 0; font-weight: 650; }
 
-  /* ---- yerlesim ---- */
   .layout { display: grid; grid-template-columns: 1fr 380px; height: calc(100dvh - var(--bar-h)); }
   .stopbar.on ~ .layout { height: calc(100dvh - var(--bar-h) - 48px); }
   .mapwrap { position: relative; min-height: 0; }
@@ -91,6 +89,15 @@
   .seg button { border: 0; border-radius: 0; padding: 7px 12px; background: transparent; color: var(--mut); }
   .seg button.on { background: var(--acc); color: #fff; }
   .check { display: flex; gap: 8px; align-items: center; color: var(--mut); font-size: 13px; margin-top: 8px; }
+
+  .ready { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 13px; }
+  .ready div { display: flex; align-items: center; gap: 7px; }
+  .ready .val { margin-left: auto; color: var(--mut); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .readybar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px;
+              background: var(--soft); font-weight: 600; font-size: 13px; }
+  .readybar.ok { background: var(--ok-bg); color: var(--ok); }
+  .readybar.warn { background: var(--warn-bg); color: var(--warn); }
+  .readybar.bad { background: var(--bad-bg); color: var(--bad); }
 
   .wplist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; max-height: 220px; overflow-y: auto; }
   .wplist li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -134,7 +141,6 @@
   .wp-ico { width: 24px; height: 24px; border-radius: 50%; background: var(--acc); color: #fff; border: 2px solid #fff;
             display: grid; place-items: center; font: 700 11px system-ui; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 
-  /* ---- mobil ---- */
   @media (max-width: 820px) {
     :root { --bar-h: 92px; }
     .bar { flex-wrap: wrap; height: auto; min-height: var(--bar-h); padding: 6px 10px 0; row-gap: 0; }
@@ -155,14 +161,14 @@
 <body>
 
 <header class="bar">
-  <div class="brand"><i class="dot" id="conn" title="Sunucu bağlantısı"></i><span class="t">Pathfinder</span></div>
-  <div class="chips" id="chips">
-    <span class="chip" id="chSurucu">Sürücü <b>-</b></span>
-    <span class="chip" id="chCarp">Çarpışma <b>-</b></span>
-    <span class="chip" id="chAlgi">Engel <b>-</b></span>
-    <span class="chip" id="chKam">Kamera <b>-</b></span>
-    <span class="chip" id="chGps">GPS <b>-</b></span>
-    <span class="chip" id="chPi">Pi <b>-</b></span>
+  <div class="brand"><i class="dot" id="conn" title="Sunucu bağlantısı"></i><span>Pathfinder</span></div>
+  <div class="chips">
+    <span class="chip" id="chipSource">Sürücü <b>-</b></span>
+    <span class="chip" id="chipCollision">Çarpışma <b>-</b></span>
+    <span class="chip" id="chipObstacle">Engel <b>-</b></span>
+    <span class="chip" id="chipCamera">Kamera <b>-</b></span>
+    <span class="chip" id="chipGps">GPS <b>-</b></span>
+    <span class="chip" id="chipPi">Pi <b>-</b></span>
   </div>
   <button class="rec" id="recBtn" title="ros2 bag kaydı"><i></i><span id="recTxt">Kayıt</span></button>
   <button class="stop" id="stopBtn" title="Tüm hareketi durdurur, aktif görevi iptal eder">STOP</button>
@@ -173,7 +179,7 @@
   <section class="mapwrap">
     <div id="map"></div>
     <div class="maptools">
-      <button id="followBtn" class="on" title="Haritayı robotla birlikte kaydır">Takip</button>
+      <button id="followMapBtn" class="on" title="Haritayı robotla birlikte kaydır">Takip</button>
       <button id="clearTraceBtn" title="Geçmiş sürüş izini sil">İzi sil</button>
     </div>
     <div class="overlay" id="noGps">GPS konumu yok.<br>İç mekânda <b>Görev → Göreli hedef</b> kullanılabilir.</div>
@@ -182,17 +188,22 @@
 
   <aside class="panel">
     <nav class="tabs" id="tabs">
-      <button data-tab="gorev" class="on">Görev</button>
-      <button data-tab="surus">Sürüş</button>
-      <button data-tab="kamera">Kamera</button>
-      <button data-tab="engel">Engel</button>
+      <button data-tab="mission" class="on">Görev</button>
+      <button data-tab="drive">Sürüş</button>
+      <button data-tab="camera">Kamera</button>
+      <button data-tab="obstacles">Engel</button>
     </nav>
 
-    <div class="pane on" id="pane-gorev">
+    <div class="pane on" id="pane-mission">
+      <div class="sec">
+        <h3>Otonom hazırlık</h3>
+        <div class="readybar" id="readyBar">-</div>
+        <div class="ready" id="readyList"></div>
+      </div>
       <div class="sec">
         <h3>Rota</h3>
         <div class="row" style="margin-bottom:8px">
-          <div class="seg" id="modSeg"><button data-mod="DUZ" class="on">Düz çizgi</button><button data-mod="PLANNER">Planlayıcı</button></div>
+          <div class="seg" id="modeSeg"><button data-mode="STRAIGHT" class="on">Düz çizgi</button><button data-mode="PLANNER">Planlayıcı</button></div>
         </div>
         <ul class="wplist" id="wpList"></ul>
         <div class="empty" id="wpEmpty">Nokta eklemek için haritaya dokunun.</div>
@@ -201,49 +212,56 @@
           <button id="cancelBtn">İptal</button>
           <button class="ghost" id="wpClearBtn" title="Noktaları temizle">Temizle</button>
         </div>
-        <label class="check"><input type="checkbox" id="izTemizle" checked> Yeni görevde eski izi sil</label>
+        <label class="check"><input type="checkbox" id="clearTraceOnStart" checked> Yeni görevde eski izi sil</label>
+        <p class="hint">Düz çizgi modunda engel yolu kapatırsa robot kalan noktalara planlayıcıyla, engelin etrafından devam eder.</p>
+      </div>
+      <div class="sec">
+        <h3>Kişi takip</h3>
+        <div class="row"><button class="primary grow" id="followBtn">Kişiyi takip et</button></div>
+        <p class="hint" id="followTxt">-</p>
       </div>
       <div class="sec">
         <h3>Göreli hedef (GPS gerekmez)</h3>
         <div class="row">
-          <input type="number" id="icIleri" value="3" step="0.5" style="width:76px"> <span>m ileri</span>
-          <input type="number" id="icSol" value="0" step="0.5" style="width:76px"> <span>m sol</span>
-          <button class="primary" id="icBtn">Git</button>
+          <input type="number" id="relForward" value="3" step="0.5" style="width:76px"> <span>m ileri</span>
+          <input type="number" id="relLeft" value="0" step="0.5" style="width:76px"> <span>m sol</span>
+          <button class="primary" id="relBtn">Git</button>
         </div>
       </div>
       <div class="sec">
         <h3>Durum</h3>
         <div class="stats">
-          <div class="stat"><span>Hız</span><b id="sVx">-</b></div>
-          <div class="stat"><span>Yön</span><b id="sYaw">-</b></div>
-          <div class="stat"><span>En yakın engel</span><b id="sEngel">-</b></div>
+          <div class="stat"><span>Hız</span><b id="statSpeed">-</b></div>
+          <div class="stat"><span>Yön</span><b id="statHeading">-</b></div>
+          <div class="stat"><span>En yakın engel</span><b id="statObstacle">-</b></div>
         </div>
-        <p class="hint" id="sKonum">-</p>
+        <p class="hint" id="statPosition">-</p>
       </div>
     </div>
 
-    <div class="pane" id="pane-surus">
+    <div class="pane" id="pane-drive">
       <div class="sec">
         <div class="joywrap"><div class="joy" id="joy"><div class="knob" id="knob"></div></div></div>
-        <p class="hint" style="text-align:center" id="joyOut">Bırakınca robot yumuşakça durur. Klavye: W A S D, boşluk = dur.</p>
+        <p class="hint" style="text-align:center" id="joyOut"></p>
       </div>
       <div class="sec">
         <h3>Azami hız</h3>
-        <div class="slider"><span>İleri</span><input type="range" id="maxLin" min="0.1" max="1.5" step="0.1" value="0.5"><output id="maxLinO"></output></div>
-        <div class="slider"><span>Dönüş</span><input type="range" id="maxAng" min="10" max="90" step="5" value="30"><output id="maxAngO"></output></div>
+        <div class="slider"><span>İleri</span><input type="range" id="maxLin" min="0.1" max="1.5" step="0.1" value="0.5"><output id="maxLinOut"></output></div>
+        <div class="slider"><span>Dönüş</span><input type="range" id="maxAng" min="10" max="90" step="5" value="30"><output id="maxAngOut"></output></div>
       </div>
     </div>
 
-    <div class="pane" id="pane-kamera">
+    <div class="pane" id="pane-camera">
       <div class="row" style="margin-bottom:10px">
-        <div class="seg" id="camSeg"><button data-cam="rgb" class="on">Renkli</button><button data-cam="depth">Derinlik</button></div>
+        <div class="seg" id="camSeg"><button data-cam="rgb" class="on">Renkli</button><button data-cam="depth">Derinlik</button><button data-cam="road">Yol algısı</button></div>
         <span class="hint" id="camHz" style="margin:0"></span>
       </div>
       <div class="cam"><img id="camImg" alt=""><div class="ph" id="camPh">Görüntü bekleniyor…</div></div>
-      <p class="hint">Görüntü yalnız bu sekme açıkken aktarılır. Derinlik: yakın kırmızı, uzak mavi (0–5 m).</p>
+      <p class="hint">Görüntü yalnız bu sekme açıkken aktarılır. Derinlik: yakın kırmızı, uzak mavi (0–5 m). Yol algısı: yeşil sürülebilir, kırmızı sürülemez zemin.</p>
+      <p class="hint" id="roadTxt"></p>
     </div>
 
-    <div class="pane" id="pane-engel">
+    <div class="pane" id="pane-obstacles">
       <canvas id="radar"></canvas>
       <div class="row" style="margin-top:10px;justify-content:space-between">
         <span class="hint" style="margin:0">Kamera taraması, robot üstten (ileri yukarı).</span>
@@ -258,7 +276,8 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const state = { tel: null, stopped: false, follow: true, wps: [], mod: "DUZ", tab: "gorev", cam: "rgb", radarR: 5 };
+const state = { tel: null, stopped: false, followMap: true, wps: [], mode: "STRAIGHT", tab: "mission", cam: "rgb", radarRange: 5 };
+const JOY_HINT = "Bırakınca robot yumuşakça durur. Klavye: W A S D, boşluk = dur.";
 
 function toast(msg, bad = false) {
   const d = document.createElement("div");
@@ -274,26 +293,23 @@ async function post(url, body) {
   return j;
 }
 const fmt = (v, n = 1) => (v == null || !Number.isFinite(+v)) ? "-" : (+v).toFixed(n);
-const segSet = (seg, attr, val) => seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset[attr] === String(val)));
+const setSeg = (seg, attr, val) => seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset[attr] === String(val)));
 
-// ---------------- sekmeler ----------------
 $("tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]"); if (!b) return;
   state.tab = b.dataset.tab;
   $("tabs").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + state.tab));
-  if (state.tab !== "surus") joyRelease();
-  kameraAkisi();
-  if (state.tab === "engel") radarCiz();
+  if (state.tab !== "drive") joyRelease();
+  updateCameraStream();
+  if (state.tab === "obstacles") drawRadar();
   setTimeout(() => map.invalidateSize(), 50);
 });
 
-// ---------------- harita ----------------
-// Leaflet internetten gelir; yoksa (sahada internet yok) harita atlanir, panelin geri kalani calisir.
-const haritaVar = typeof L !== "undefined";
-if (!haritaVar) {
-  const bos = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : bos), apply: () => bos });
-  window.L = bos;
+const hasMap = typeof L !== "undefined";
+if (!hasMap) {
+  const stub = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : stub), apply: () => stub });
+  window.L = stub;
 }
 const map = L.map("map", { zoomControl: false, attributionControl: false }).setView([39.0, 35.0], 5);
 L.control.zoom({ position: "bottomright" }).addTo(map);
@@ -307,27 +323,27 @@ const traceLine = L.polyline([], { color: "#2563eb", weight: 3, opacity: .55 }).
 const pathLine = L.polyline([], { color: "#16a34a", weight: 4, dashArray: "6 6" }).addTo(map);
 const wpLine = L.polyline([], { color: "#2563eb", weight: 2, dashArray: "3 6" }).addTo(map);
 const wpLayer = L.layerGroup().addTo(map);
-let ilkKonum = true;
+let firstFix = true;
 
 map.on("click", (e) => {
   state.wps.push({ lat: +e.latlng.lat.toFixed(7), lon: +e.latlng.lng.toFixed(7) });
-  wpCiz();
+  renderWaypoints();
 });
-map.on("dragstart", () => { if (state.follow) { state.follow = false; $("followBtn").classList.remove("on"); } });
-$("followBtn").onclick = () => {
-  state.follow = !state.follow; $("followBtn").classList.toggle("on", state.follow);
-  const t = state.tel; if (state.follow && t && gpsVar(t)) map.setView([t.lat, t.lon], Math.max(map.getZoom(), 18));
+map.on("dragstart", () => { if (state.followMap) { state.followMap = false; $("followMapBtn").classList.remove("on"); } });
+$("followMapBtn").onclick = () => {
+  state.followMap = !state.followMap; $("followMapBtn").classList.toggle("on", state.followMap);
+  const t = state.tel; if (state.followMap && t && hasFix(t)) map.setView([t.lat, t.lon], Math.max(map.getZoom(), 18));
 };
 $("clearTraceBtn").onclick = async () => {
   try { await post("/api/clear_trace"); traceLine.setLatLngs([]); toast("İz silindi"); } catch (e) { toast("İz silinemedi: " + e.message, true); }
 };
 
-function wpCiz() {
+function renderWaypoints() {
   wpLayer.clearLayers();
   state.wps.forEach((w, i) => {
     const m = L.marker([w.lat, w.lon], { draggable: true,
       icon: L.divIcon({ className: "", iconSize: [24, 24], iconAnchor: [12, 12], html: `<div class="wp-ico">${i + 1}</div>` }) });
-    m.on("dragend", () => { const p = m.getLatLng(); state.wps[i] = { lat: +p.lat.toFixed(7), lon: +p.lng.toFixed(7) }; wpCiz(); });
+    m.on("dragend", () => { const p = m.getLatLng(); state.wps[i] = { lat: +p.lat.toFixed(7), lon: +p.lng.toFixed(7) }; renderWaypoints(); });
     wpLayer.addLayer(m);
   });
   wpLine.setLatLngs(state.wps.map(w => [w.lat, w.lon]));
@@ -336,237 +352,279 @@ function wpCiz() {
     const li = document.createElement("li");
     li.innerHTML = `<span class="n">${i + 1}</span><span class="c">${w.lat.toFixed(6)}, ${w.lon.toFixed(6)}</span>
       <button data-a="up" ${i === 0 ? "disabled" : ""} title="Yukarı">↑</button><button data-a="del" title="Sil">✕</button>`;
-    li.querySelector('[data-a="up"]').onclick = () => { [state.wps[i - 1], state.wps[i]] = [state.wps[i], state.wps[i - 1]]; wpCiz(); };
-    li.querySelector('[data-a="del"]').onclick = () => { state.wps.splice(i, 1); wpCiz(); };
+    li.querySelector('[data-a="up"]').onclick = () => { [state.wps[i - 1], state.wps[i]] = [state.wps[i], state.wps[i - 1]]; renderWaypoints(); };
+    li.querySelector('[data-a="del"]').onclick = () => { state.wps.splice(i, 1); renderWaypoints(); };
     ul.appendChild(li);
   });
   ul.hidden = !state.wps.length; $("wpEmpty").hidden = !!state.wps.length;
 }
-wpCiz();
-$("wpClearBtn").onclick = () => { state.wps = []; wpCiz(); };
-$("modSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.mod = b.dataset.mod; segSet($("modSeg"), "mod", state.mod); };
+renderWaypoints();
+$("wpClearBtn").onclick = () => { state.wps = []; renderWaypoints(); };
+$("modeSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.mode = b.dataset.mode; setSeg($("modeSeg"), "mode", state.mode); };
 
-async function eskiIziSil() { if ($("izTemizle").checked) { try { await post("/api/clear_trace"); traceLine.setLatLngs([]); } catch (e) {} } }
+async function clearTraceIfWanted() { if ($("clearTraceOnStart").checked) { try { await post("/api/clear_trace"); traceLine.setLatLngs([]); } catch (e) {} } }
 $("sendBtn").onclick = async () => {
   if (!state.wps.length) return toast("Önce haritaya nokta ekleyin", true);
   if (state.stopped) return toast("STOP aktif: önce kaldırın", true);
-  const modAd = state.mod === "DUZ" ? "düz çizgi" : "planlayıcı";
-  if (!confirm(`${state.wps.length} noktalı görev (${modAd}) başlatılsın mı?`)) return;
-  try { await eskiIziSil(); await post("/api/mission", { waypoints: state.wps, mod: state.mod }); toast("Görev gönderildi"); }
+  const modeName = state.mode === "STRAIGHT" ? "düz çizgi" : "planlayıcı";
+  if (!confirm(`${state.wps.length} noktalı görev (${modeName}) başlatılsın mı?`)) return;
+  try { await clearTraceIfWanted(); await post("/api/mission", { waypoints: state.wps, mode: state.mode }); toast("Görev gönderildi"); }
   catch (e) { toast("Görev gönderilemedi: " + e.message, true); }
 };
+$("followBtn").onclick = async () => {
+  const active = FOLLOWER_ACTIVE.includes(((state.tel || {}).follower || {}).state);
+  if (!active && !confirm("Robot kameranın önündeki en yakın kişiyi 1,5 m mesafeden otonom takip edecek. Başlatılsın mı?")) return;
+  try {
+    await post("/api/person_follow", { command: active ? "stop" : "start" });
+    toast(active ? "Kişi takip durdu" : "Kişi takip: kameranın önüne geçin");
+  } catch (e) { toast("Kişi takip: " + e.message, true); }
+};
 $("cancelBtn").onclick = async () => { try { await post("/api/cancel"); toast("Görev iptal edildi"); } catch (e) { toast("İptal başarısız: " + e.message, true); } };
-$("icBtn").onclick = async () => {
-  const ileri = parseFloat($("icIleri").value) || 0, sol = parseFloat($("icSol").value) || 0;
+$("relBtn").onclick = async () => {
+  const forward = parseFloat($("relForward").value) || 0, left = parseFloat($("relLeft").value) || 0;
   if (state.stopped) return toast("STOP aktif: önce kaldırın", true);
-  if (!confirm(`Robot ${ileri} m ileri, ${sol} m sola otonom gidecek. Başlatılsın mı?`)) return;
-  try { await eskiIziSil(); await post("/api/ic_hedef", { ileri, sol, mod: state.mod }); toast("Göreli hedef gönderildi"); }
+  if (!confirm(`Robot ${forward} m ileri, ${left} m sola otonom gidecek. Başlatılsın mı?`)) return;
+  try { await clearTraceIfWanted(); await post("/api/relative_goal", { forward, left, mode: state.mode }); toast("Göreli hedef gönderildi"); }
   catch (e) { toast("Göreli hedef: " + e.message, true); }
 };
 
-// ---------------- STOP / kayit ----------------
 $("stopBtn").onclick = async () => {
-  try { await post("/api/stop", { islem: "stop" }); joyRelease(); toast("STOP verildi"); }
+  try { await post("/api/stop"); joyRelease(); toast("STOP verildi"); }
   catch (e) { toast("STOP gönderilemedi: " + e.message, true); alert("STOP gönderilemedi! " + e.message); }
 };
 $("resumeBtn").onclick = async () => {
   if (!confirm("STOP kaldırılsın mı? Robot kendiliğinden hareket etmez, yeni komut bekler.")) return;
-  try { await post("/api/stop", { islem: "devam" }); toast("STOP kaldırıldı"); } catch (e) { toast("STOP kaldırılamadı: " + e.message, true); }
+  try { await post("/api/stop", { action: "resume" }); toast("STOP kaldırıldı"); } catch (e) { toast("STOP kaldırılamadı: " + e.message, true); }
 };
 $("recBtn").onclick = async () => {
-  const acik = !$("recBtn").classList.contains("on");
-  try { const r = await post("/api/kayit", { acik }); toast(acik ? "Kayıt başladı" : "Kayıt durdu: " + (r.dir || "").split("/").pop()); }
+  const active = !$("recBtn").classList.contains("on");
+  try { const r = await post("/api/recording", { active }); toast(active ? "Kayıt başladı" : "Kayıt durdu: " + (r.dir || "").split("/").pop()); }
   catch (e) { toast("Kayıt: " + e.message, true); }
 };
 
-// ---------------- telemetri ----------------
-const gpsVar = (t) => Number.isFinite(t.lat) && Number.isFinite(t.lon) && (Math.abs(t.lat) > 1e-6 || Math.abs(t.lon) > 1e-6);
-function chip(id, text, cls) {
+const hasFix = (t) => Number.isFinite(t.lat) && Number.isFinite(t.lon) && (Math.abs(t.lat) > 1e-6 || Math.abs(t.lon) > 1e-6);
+function setChip(id, text, cls) {
   const el = $(id); el.querySelector("b").textContent = text;
   el.className = "chip" + (cls ? " " + cls : "");
 }
-const KAYNAK = { YOK: "yok", JOYSTICK: "joystick", NAV2: "otonom", STOP: "STOP", ALGI_KAYBI: "algı kaybı" };
-const CARP = { BEKLEMEDE: "beklemede", NORMAL: "normal", YAVAS: "yavaşlatıyor", DUR: "DURDURDU" };
-const DURUM = { MISSION_STARTED: "Görevde", MISSION_TAMAMLANDI: "Görev tamamlandı", MISSION_IPTAL: "Görev iptal",
-  MISSION_CANCELLED: "Görev iptal", "CANCELLING...": "İptal ediliyor", MISSION_BASARISIZ: "Görev başarısız", MISSION_REJECTED: "Görev reddedildi" };
+const SOURCE = { NONE: "yok", JOYSTICK: "joystick", NAV2: "otonom", STOP: "STOP", PERCEPTION_LOSS: "algı kaybı" };
+const COLLISION = { STANDBY: "beklemede", NORMAL: "normal", SLOW: "yavaşlatıyor", STOP: "DURDURDU" };
+const MISSION = { MISSION_STARTED: "Görevde", MISSION_SUCCEEDED: "Görev tamamlandı", MISSION_CANCELED: "Görev iptal",
+  CANCELLING: "İptal ediliyor", MISSION_ABORTED: "Görev başarısız", MISSION_REJECTED: "Görev reddedildi",
+  FALLBACK_ROUTE: "Engel: alternatif rota", PERSON_FOLLOW: "Kişi takip" };
+const FOLLOWER = { IDLE: "kapalı", SEARCHING: "kişi aranıyor…", FOLLOWING: "takip ediliyor", LOST: "kişi kayboldu, robot bekliyor", OFFLINE: "takip düğümü çalışmıyor" };
+const FOLLOWER_ACTIVE = ["SEARCHING", "FOLLOWING", "LOST"];
 
-function uygula(t) {
+function readinessItems(t) {
+  const r = t.readiness || {}, h = t.health || {}, g = (t.gps_status && t.gps_status.str) || "-";
+  const road = t.road || {}, fol = t.follower || {};
+  const gpsOk = /RTK FIX/i.test(g), gpsUsable = gpsOk || /float|3D/i.test(g);
+  return [
+    { name: "Konum (EKF)", ok: r.localization, req: true },
+    { name: "Planlayıcı", ok: r.planner, req: true },
+    { name: "Kontrolcü", ok: r.controller, req: true },
+    { name: "Engel taraması", ok: r.obstacle_scan, req: true, val: `${((h.camera_hz || {}).scan) || 0} Hz` },
+    { name: "GPS", ok: gpsOk, warn: !gpsOk && gpsUsable, val: g === "No GPS" || g === "UNKNOWN" ? "yok" : g },
+    { name: "GPS → harita", ok: r.gps_convert },
+    { name: "Yol algısı", ok: road.ready, val: road.ready ? `${road.ms ?? "-"} ms${road.nav2 ? " · Nav2" : ""}` : "" },
+    { name: "Kişi algısı", ok: fol.state && fol.state !== "OFFLINE" && fol.detector, val: fol.ms != null ? `${fol.ms} ms` : "" },
+  ];
+}
+function renderReadiness(t) {
+  const items = readinessItems(t);
+  $("readyList").innerHTML = items.map(i => {
+    const cls = i.ok ? "ok" : (i.warn ? "warn" : (i.req ? "bad" : ""));
+    return `<div><i class="dot ${cls}"></i>${i.name}<span class="val">${i.val || ""}</span></div>`;
+  }).join("");
+  const missing = items.filter(i => i.req && !i.ok).map(i => i.name);
+  const bar = $("readyBar");
+  if (t.stopped) { bar.className = "readybar bad"; bar.textContent = "STOP aktif"; }
+  else if (missing.length) { bar.className = "readybar bad"; bar.textContent = "Hazır değil: " + missing.join(", "); }
+  else if (!items[4].ok) { bar.className = "readybar warn"; bar.textContent = "Göreli hedef hazır · GPS görevi için RTK bekleniyor"; }
+  else { bar.className = "readybar ok"; bar.textContent = "Otonom sürüşe hazır"; }
+}
+
+function applyTelemetry(t) {
   state.tel = t;
-  const s = t.saglik || {};
-  // cipler
-  const k = s.kaynak || "-";
-  chip("chSurucu", KAYNAK[k] || k, k === "STOP" || k === "ALGI_KAYBI" ? "bad" : (k === "YOK" || k === "-" ? "" : "ok"));
-  const c = s.carpisma || "-";
-  chip("chCarp", CARP[c] || c, c === "DUR" ? "bad" : (c === "YAVAS" ? "warn" : (c === "NORMAL" ? "ok" : "")));
-  const a = s.algi || {};
-  if (a.durum === "OK") chip("chAlgi", a.en_yakin_m != null ? `${a.en_yakin_m} m` : "temiz", a.en_yakin_m != null && a.en_yakin_m < 1 ? "warn" : "ok");
-  else chip("chAlgi", a.durum ? "algı yok" : "-", a.durum ? "bad" : "");
-  const hz = (s.kamera_hz || {}).tarama || 0;
-  chip("chKam", `${hz} Hz`, hz >= 10 ? "ok" : (hz > 0 ? "warn" : "bad"));
-  const g = (t.gps_status && t.gps_status.str) || s.gps || "-";
-  chip("chGps", g === "No GPS" || g === "UNKNOWN" ? "yok" : g, /RTK FIX/i.test(g) ? "ok" : (/float|3D/i.test(g) ? "warn" : "bad"));
-  const vd = s.voltaj_dusuk_simdi, vo = s.voltaj_dusuk_oldu, tc = s.sicaklik_c;
-  chip("chPi", `${tc ?? "-"}°C${vd ? " · düşük voltaj" : ""}`, vd ? "bad" : ((vo || (tc || 0) > 75) ? "warn" : "ok"));
-  $("chPi").title = `Yük ${s.yuk ?? "-"} · boş disk ${s.disk_bos_gb ?? "-"} GB` + (vo ? " · voltaj düşmüştü" : "");
-  $("camHz").textContent = `tarama ${hz} Hz · renkli ${(s.kamera_hz || {}).rgb || 0} Hz`;
+  const h = t.health || {};
+  const src = h.source || "-";
+  setChip("chipSource", SOURCE[src] || src, src === "STOP" || src === "PERCEPTION_LOSS" ? "bad" : (src === "NONE" || src === "-" ? "" : "ok"));
+  const col = h.collision || "-";
+  setChip("chipCollision", COLLISION[col] || col, col === "STOP" ? "bad" : (col === "SLOW" ? "warn" : (col === "NORMAL" ? "ok" : "")));
+  const per = h.perception || {};
+  if (per.durum === "OK") setChip("chipObstacle", per.en_yakin_m != null ? `${per.en_yakin_m} m` : "temiz", per.en_yakin_m != null && per.en_yakin_m < 1 ? "warn" : "ok");
+  else setChip("chipObstacle", per.durum ? "algı yok" : "-", per.durum ? "bad" : "");
+  const scanHz = (h.camera_hz || {}).scan || 0;
+  setChip("chipCamera", `${scanHz} Hz`, scanHz >= 10 ? "ok" : (scanHz > 0 ? "warn" : "bad"));
+  const g = (t.gps_status && t.gps_status.str) || h.gps || "-";
+  setChip("chipGps", g === "No GPS" || g === "UNKNOWN" ? "yok" : g, /RTK FIX/i.test(g) ? "ok" : (/float|3D/i.test(g) ? "warn" : "bad"));
+  const uvNow = h.undervoltage_now, uvSeen = h.undervoltage_seen, temp = h.temp_c;
+  setChip("chipPi", `${temp ?? "-"}°C${uvNow ? " · düşük voltaj" : ""}`, uvNow ? "bad" : ((uvSeen || (temp || 0) > 75) ? "warn" : "ok"));
+  $("chipPi").title = `Yük ${h.load ?? "-"} · boş disk ${h.disk_free_gb ?? "-"} GB` + (uvSeen ? " · voltaj düşmüştü" : "");
+  $("camHz").textContent = `tarama ${scanHz} Hz · renkli ${(h.camera_hz || {}).rgb || 0} Hz`;
 
-  // STOP
   if (t.stopped !== state.stopped) {
     state.stopped = !!t.stopped;
     $("stopBar").classList.toggle("on", state.stopped);
     $("stopBtn").textContent = state.stopped ? "STOP ●" : "STOP";
     setTimeout(() => map.invalidateSize(), 50);
   }
-  // kayit
-  const kr = t.kayit || {};
-  $("recBtn").classList.toggle("on", !!kr.acik);
-  if (kr.acik) {
-    const dk = Math.floor(kr.sure_s / 60), sn = String(kr.sure_s % 60).padStart(2, "0");
-    $("recTxt").textContent = `${dk}:${sn} · ${kr.boyut_mb} MB` + (kr.bag_calisiyor ? "" : " · HATA");
+  const rec = t.recording || {};
+  $("recBtn").classList.toggle("on", !!rec.active);
+  if (rec.active) {
+    const min = Math.floor(rec.duration_s / 60), sec = String(rec.duration_s % 60).padStart(2, "0");
+    $("recTxt").textContent = `${min}:${sec} · ${rec.size_mb} MB` + (rec.bag_running ? "" : " · HATA");
   } else $("recTxt").textContent = "Kayıt";
-  $("recBtn").title = `ros2 bag kaydı · boş disk ${s.disk_bos_gb ?? "-"} GB`;
+  $("recBtn").title = `ros2 bag kaydı · boş disk ${h.disk_free_gb ?? "-"} GB`;
 
-  // gorev ozeti
-  const gv = t.gorev || {}, pill = $("missionPill");
+  const m = t.mission || {}, pill = $("missionPill");
   let txt = "", cls = "";
-  if (t.gorev_aktif) {
-    const p = ["Görevde"];
-    if (gv.kalan_nokta != null && gv.n) p.push(`nokta ${gv.n - gv.kalan_nokta}/${gv.n}`);
-    if (gv.kalan_m != null) p.push(`${gv.kalan_m} m kaldı`);
-    txt = p.join(" · "); cls = "ok";
-  } else if (DURUM[t.mission_state]) {
-    txt = DURUM[t.mission_state]; cls = t.mission_state === "MISSION_TAMAMLANDI" ? "ok" : "bad";
+  if (t.mission_active) {
+    const parts = [t.mission_state === "FALLBACK_ROUTE" || m.fallback ? "Alternatif rota" : "Görevde"];
+    if (m.remaining_points != null && m.n) parts.push(`nokta ${m.n - m.remaining_points}/${m.n}`);
+    if (m.remaining_m != null) parts.push(`${m.remaining_m} m kaldı`);
+    txt = parts.join(" · "); cls = "ok";
+  } else if (MISSION[t.mission_state]) {
+    txt = MISSION[t.mission_state]; cls = t.mission_state === "MISSION_SUCCEEDED" ? "ok" : "bad";
   }
+  const fol = t.follower || {}, folActive = FOLLOWER_ACTIVE.includes(fol.state);
+  if (folActive && !t.mission_active) { txt = "Kişi takip: " + FOLLOWER[fol.state]; cls = fol.state === "FOLLOWING" ? "ok" : "bad"; }
   pill.hidden = !txt; pill.textContent = txt; pill.className = "missionpill " + cls;
 
-  // durum kartlari
-  $("sVx").textContent = `${fmt(t.vx, 2)} m/s`;
-  $("sEngel").textContent = a.en_yakin_m != null ? `${a.en_yakin_m} m` : (a.durum === "OK" ? "yok" : "-");
-  const var_ = gpsVar(t);
-  $("sYaw").textContent = var_ ? `${fmt(t.yaw_deg, 0)}°` : "-";
-  $("sKonum").textContent = var_ ? `${t.lat.toFixed(7)}, ${t.lon.toFixed(7)}` : "GPS konumu yok";
+  $("followBtn").textContent = folActive ? "Takibi durdur" : "Kişiyi takip et";
+  $("followBtn").classList.toggle("primary", !folActive);
+  $("followBtn").disabled = fol.state === "OFFLINE";
+  let ft = FOLLOWER[fol.state] || fol.state || "-";
+  if (fol.measurement) ft += ` · ${fol.measurement.distance} m, ${fol.measurement.bearing}°`;
+  if (fol.state && fol.state !== "OFFLINE") ft += ` · görünen kişi ${fol.visible ?? 0}`;
+  $("followTxt").textContent = ft;
+  const road = t.road || {};
+  $("roadTxt").textContent = road.ready
+    ? `Yol modeli ${road.ms ?? "-"} ms · sürülemez zemin %${Math.round((road.blocked_ratio || 0) * 100)} · ${road.nav2 ? "Nav2 haritasına ekleniyor" : "yalnız izleniyor (Nav2'ye gitmiyor)"}`
+    : "Yol modeli çalışmıyor";
 
-  // harita
-  if (!haritaVar) { $("noGps").innerHTML = "Harita yüklenemedi (internet yok).<br>Diğer kontroller çalışır."; $("noGps").classList.add("on"); }
-  else $("noGps").classList.toggle("on", !var_ && !state.wps.length);
-  if (var_) {
+  renderReadiness(t);
+
+  $("statSpeed").textContent = `${fmt(t.vx, 2)} m/s`;
+  $("statObstacle").textContent = per.en_yakin_m != null ? `${per.en_yakin_m} m` : (per.durum === "OK" ? "yok" : "-");
+  const fix = hasFix(t);
+  $("statHeading").textContent = fix ? `${fmt(t.yaw_deg, 0)}°` : "-";
+  $("statPosition").textContent = fix ? `${t.lat.toFixed(7)}, ${t.lon.toFixed(7)}` : "GPS konumu yok";
+
+  if (!hasMap) { $("noGps").innerHTML = "Harita yüklenemedi (internet yok).<br>Diğer kontroller çalışır."; $("noGps").classList.add("on"); }
+  else $("noGps").classList.toggle("on", !fix && !state.wps.length);
+  if (fix) {
     if (!map.hasLayer(robotMarker)) robotMarker.addTo(map);
     robotMarker.setLatLng([t.lat, t.lon]).setIcon(robotIcon(t.yaw_deg || 0));
-    if (ilkKonum) { map.setView([t.lat, t.lon], 19); ilkKonum = false; }
-    else if (state.follow) map.panTo([t.lat, t.lon], { animate: true, duration: 0.3 });
+    if (firstFix) { map.setView([t.lat, t.lon], 19); firstFix = false; }
+    else if (state.followMap) map.panTo([t.lat, t.lon], { animate: true, duration: 0.3 });
   } else if (map.hasLayer(robotMarker)) robotMarker.remove();
-  if (t.iz_sifirla) traceLine.setLatLngs([]);
-  if (t.iz_ekle && t.iz_ekle.length) { const ll = traceLine.getLatLngs(); t.iz_ekle.forEach(p => ll.push(L.latLng(p[0], p[1]))); traceLine.setLatLngs(ll); }
+  if (t.trace_reset) traceLine.setLatLngs([]);
+  if (t.trace_add && t.trace_add.length) { const ll = traceLine.getLatLngs(); t.trace_add.forEach(p => ll.push(L.latLng(p[0], p[1]))); traceLine.setLatLngs(ll); }
   pathLine.setLatLngs(Array.isArray(t.path) ? t.path.map(p => [p.lat, p.lon]) : []);
 
-  if (state.tab === "engel") radarCiz();
+  if (state.tab === "obstacles") drawRadar();
 }
 
-let ws = null, sonMesaj = 0;
-function baglan() {
+let ws = null, lastMessage = 0;
+function connect() {
   $("conn").className = "dot warn";
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onopen = () => { $("conn").className = "dot ok"; traceLine.setLatLngs([]); };
-  ws.onmessage = (ev) => { sonMesaj = Date.now(); try { uygula(JSON.parse(ev.data)); } catch (e) { console.warn(e); } };
-  ws.onclose = () => { $("conn").className = "dot bad"; setTimeout(baglan, 1000); };
+  ws.onmessage = (ev) => { lastMessage = Date.now(); try { applyTelemetry(JSON.parse(ev.data)); } catch (e) { console.warn(e); } };
+  ws.onclose = () => { $("conn").className = "dot bad"; setTimeout(connect, 1000); };
 }
-setInterval(() => { if (sonMesaj && Date.now() - sonMesaj > 2000) $("conn").className = "dot bad"; }, 1000);
-baglan();
+setInterval(() => { if (lastMessage && Date.now() - lastMessage > 2000) $("conn").className = "dot bad"; }, 1000);
+connect();
 
-// ---------------- kamera ----------------
-function kameraAkisi() {
+function updateCameraStream() {
   const img = $("camImg");
-  const ist = state.tab === "kamera" && !document.hidden ? `/api/camera/${state.cam}.mjpg?t=${Date.now()}` : "";
-  if (!ist) { if (img.getAttribute("src")) { img.removeAttribute("src"); } $("camPh").hidden = false; return; }
+  const src = state.tab === "camera" && !document.hidden ? `/api/camera/${state.cam}.mjpg?t=${Date.now()}` : "";
+  if (!src) { if (img.getAttribute("src")) img.removeAttribute("src"); $("camPh").hidden = false; return; }
   $("camPh").hidden = false; $("camPh").textContent = "Görüntü bekleniyor…";
   img.onload = () => { $("camPh").hidden = true; };
   img.onerror = () => { $("camPh").hidden = false; $("camPh").textContent = "Görüntü yok"; };
-  img.src = ist;
+  img.src = src;
 }
-$("camSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.cam = b.dataset.cam; segSet($("camSeg"), "cam", state.cam); kameraAkisi(); };
-document.addEventListener("visibilitychange", () => { kameraAkisi(); if (document.hidden) joyRelease(); });
+$("camSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.cam = b.dataset.cam; setSeg($("camSeg"), "cam", state.cam); updateCameraStream(); };
+document.addEventListener("visibilitychange", () => { updateCameraStream(); if (document.hidden) joyRelease(); });
 
-// ---------------- radar (engel) ----------------
 const radar = $("radar");
-$("radarSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.radarR = +b.dataset.r; segSet($("radarSeg"), "r", state.radarR); radarCiz(); };
-function radarCiz() {
+$("radarSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; state.radarRange = +b.dataset.r; setSeg($("radarSeg"), "r", state.radarRange); drawRadar(); };
+function drawRadar() {
   const dpr = window.devicePixelRatio || 1, W = radar.clientWidth;
   if (!W) return;
   if (radar.width !== W * dpr) { radar.width = W * dpr; radar.height = W * dpr; }
   const g = radar.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, W);
-  const cs = getComputedStyle(document.documentElement), R = state.radarR;
-  const cx = W / 2, cy = W * 0.62, sc = (W * 0.56) / R;      // robot asagida: ileri daha cok gorunur
+  const cs = getComputedStyle(document.documentElement), R = state.radarRange;
+  const cx = W / 2, cy = W * 0.62, sc = (W * 0.56) / R;
   g.strokeStyle = cs.getPropertyValue("--line"); g.fillStyle = cs.getPropertyValue("--mut"); g.font = "11px system-ui"; g.lineWidth = 1;
   for (let r = 1; r <= R; r += (R > 5 ? 2 : 1)) {
     g.beginPath(); g.arc(cx, cy, r * sc, 0, Math.PI * 2); g.stroke(); g.fillText(`${r} m`, cx + 4, cy - r * sc - 3);
   }
-  // kamera gorus konisi (~80 derece)
   g.fillStyle = "rgba(37,99,235,.07)"; g.beginPath(); g.moveTo(cx, cy);
   g.arc(cx, cy, R * sc * 1.3, -Math.PI / 2 - 0.70, -Math.PI / 2 + 0.70); g.closePath(); g.fill();
-  // robot govdesi (0.86 x 0.58 m)
   g.fillStyle = cs.getPropertyValue("--acc"); g.globalAlpha = .85;
   g.fillRect(cx - 0.29 * sc, cy - 0.43 * sc, 0.58 * sc, 0.86 * sc); g.globalAlpha = 1;
-  const pts = (state.tel && state.tel.engel) || [];
+  const pts = (state.tel && state.tel.obstacles) || [];
   for (const [x, y] of pts) {
     const r = Math.hypot(x, y); if (r > R * 1.3) continue;
     g.fillStyle = r < 1 ? "#dc2626" : (r < 2 ? "#d97706" : "#0891b2");
     g.beginPath(); g.arc(cx - y * sc, cy - x * sc, 2.6, 0, Math.PI * 2); g.fill();
   }
 }
-window.addEventListener("resize", () => { if (state.tab === "engel") radarCiz(); });
+window.addEventListener("resize", () => { if (state.tab === "obstacles") drawRadar(); });
 
-// ---------------- joystick ----------------
 const joy = $("joy"), knob = $("knob");
 const maxLin = () => parseFloat($("maxLin").value), maxAng = () => parseFloat($("maxAng").value);
-function hizYaz() { $("maxLinO").textContent = `${maxLin().toFixed(1)} m/s`; $("maxAngO").textContent = `${maxAng()}°/s`; }
-$("maxLin").oninput = hizYaz; $("maxAng").oninput = hizYaz; hizYaz();
-let cmd = { lin: 0, ang: 0 }, gonderTimer = null, surukle = null;
-function gonder() { post("/api/cmd_vel_joy", { linear: cmd.lin, angular: cmd.ang }).catch(() => {}); }
-function surusBasla() { if (!gonderTimer) { gonder(); gonderTimer = setInterval(gonder, 100); } }
+function showLimits() { $("maxLinOut").textContent = `${maxLin().toFixed(1)} m/s`; $("maxAngOut").textContent = `${maxAng()}°/s`; }
+$("maxLin").oninput = showLimits; $("maxAng").oninput = showLimits; showLimits();
+$("joyOut").textContent = JOY_HINT;
+let cmd = { lin: 0, ang: 0 }, sendTimer = null, dragId = null;
+function sendCmd() { post("/api/cmd_vel_joy", { linear: cmd.lin, angular: cmd.ang }).catch(() => {}); }
+function startDriving() { if (!sendTimer) { sendCmd(); sendTimer = setInterval(sendCmd, 100); } }
 function joyRelease() {
-  const aktif = gonderTimer || surukle !== null;
-  surukle = null; joy.classList.remove("drag"); knob.style.transform = "";
+  const wasActive = sendTimer || dragId !== null;
+  dragId = null; joy.classList.remove("drag"); knob.style.transform = "";
   cmd = { lin: 0, ang: 0 };
-  if (gonderTimer) { clearInterval(gonderTimer); gonderTimer = null; }
-  if (aktif) post("/api/cmd_vel_joy", { linear: 0, angular: 0 }).catch(() => {});
-  $("joyOut").textContent = "Bırakınca robot yumuşakça durur. Klavye: W A S D, boşluk = dur.";
+  if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
+  if (wasActive) post("/api/cmd_vel_joy", { linear: 0, angular: 0 }).catch(() => {});
+  $("joyOut").textContent = JOY_HINT;
 }
 function joyMove(e) {
   const r = joy.getBoundingClientRect(), max = r.width / 2 - 37;
   let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
   const d = Math.hypot(dx, dy); if (d > max) { dx *= max / d; dy *= max / d; }
   knob.style.transform = `translate(${dx}px, ${dy}px)`;
-  const nx = dx / max, ny = -dy / max;
-  cmd = { lin: +(ny * maxLin()).toFixed(2), ang: +(-nx * maxAng()).toFixed(1) };
+  cmd = { lin: +(-dy / max * maxLin()).toFixed(2), ang: +(-dx / max * maxAng()).toFixed(1) };
   $("joyOut").textContent = `ileri ${cmd.lin} m/s · dönüş ${cmd.ang}°/s`;
 }
 joy.addEventListener("pointerdown", (e) => {
   if (state.stopped) { toast("STOP aktif", true); return; }
-  surukle = e.pointerId; joy.setPointerCapture(e.pointerId); joy.classList.add("drag"); joyMove(e); surusBasla();
+  dragId = e.pointerId; joy.setPointerCapture(e.pointerId); joy.classList.add("drag"); joyMove(e); startDriving();
 });
-joy.addEventListener("pointermove", (e) => { if (e.pointerId === surukle) joyMove(e); });
-["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => joy.addEventListener(ev, (e) => { if (e.pointerId === surukle) joyRelease(); }));
+joy.addEventListener("pointermove", (e) => { if (e.pointerId === dragId) joyMove(e); });
+["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => joy.addEventListener(ev, (e) => { if (e.pointerId === dragId) joyRelease(); }));
 window.addEventListener("blur", joyRelease);
 
-// klavye (yalniz Surus sekmesinde)
-const TUS = { KeyW: "w", ArrowUp: "w", KeyS: "s", ArrowDown: "s", KeyA: "a", ArrowLeft: "a", KeyD: "d", ArrowRight: "d" };
-const basili = new Set();
-function klavye() {
-  if (surukle !== null) return;
-  const f = (basili.has("w") ? 1 : 0) - (basili.has("s") ? 1 : 0), s = (basili.has("a") ? 1 : 0) - (basili.has("d") ? 1 : 0);
-  if (!basili.size) return joyRelease();
+const KEYS = { KeyW: "w", ArrowUp: "w", KeyS: "s", ArrowDown: "s", KeyA: "a", ArrowLeft: "a", KeyD: "d", ArrowRight: "d" };
+const pressed = new Set();
+function keyboardDrive() {
+  if (dragId !== null) return;
+  const f = (pressed.has("w") ? 1 : 0) - (pressed.has("s") ? 1 : 0), s = (pressed.has("a") ? 1 : 0) - (pressed.has("d") ? 1 : 0);
+  if (!pressed.size) return joyRelease();
   cmd = { lin: +(f * maxLin()).toFixed(2), ang: +(s * maxAng()).toFixed(1) };
   $("joyOut").textContent = `ileri ${cmd.lin} m/s · dönüş ${cmd.ang}°/s`;
-  surusBasla();
+  startDriving();
 }
 window.addEventListener("keydown", (e) => {
-  if (state.tab !== "surus" || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
-  if (e.code === "Space") { e.preventDefault(); basili.clear(); joyRelease(); return; }
-  const k = TUS[e.code]; if (!k) return;
+  if (state.tab !== "drive" || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); pressed.clear(); joyRelease(); return; }
+  const k = KEYS[e.code]; if (!k) return;
   e.preventDefault(); if (state.stopped) return;
-  if (!basili.has(k)) { basili.add(k); klavye(); }
+  if (!pressed.has(k)) { pressed.add(k); keyboardDrive(); }
 });
-window.addEventListener("keyup", (e) => { const k = TUS[e.code]; if (k && basili.delete(k)) klavye(); });
+window.addEventListener("keyup", (e) => { const k = KEYS[e.code]; if (k && pressed.delete(k)) keyboardDrive(); });
 </script>
 </body>
 </html>

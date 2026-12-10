@@ -13,12 +13,16 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
+    model_env = {'PYTHONPATH': os.pathsep.join(
+        p for p in (os.path.expanduser('~/ros2_ws/pydeps'), os.environ.get('PYTHONPATH', '')) if p)}
     bringup = get_package_share_directory('rover_bringup')
     driver = os.path.join(get_package_share_directory('depthai_ros_driver_v3'), 'launch', 'driver.launch.py')
     lc = LaunchConfiguration
@@ -28,6 +32,9 @@ def generate_launch_description():
         DeclareLaunchArgument('cam_pos_y', default_value='-0.10'),
         DeclareLaunchArgument('cam_pos_z', default_value='0.449'),
         DeclareLaunchArgument('cam_pitch', default_value='0.108'),
+        DeclareLaunchArgument('road_perception', default_value='true'),
+        DeclareLaunchArgument('road_nav2', default_value='false'),
+        DeclareLaunchArgument('person_follower', default_value='true'),
     ]
     return LaunchDescription(args + [
         IncludeLaunchDescription(
@@ -52,4 +59,21 @@ def generate_launch_description():
                 'pixel_step': 1,
                 'body_box': [-0.45, 0.45, -0.30, 0.30],
             }]),
+        Node(
+            package='rover_bringup',
+            executable='road_perception',
+            name='road_perception',
+            output='screen',
+            condition=IfCondition(lc('road_perception')),
+            additional_env=model_env,
+            parameters=[{'ground_z': -0.131, 'rate_hz': 5.0, 'range_max': 4.0, 'threads': 2,
+                         'nav2': ParameterValue(lc('road_nav2'), value_type=bool)}]),
+        Node(
+            package='rover_bringup',
+            executable='person_follower',
+            name='person_follower',
+            output='screen',
+            condition=IfCondition(lc('person_follower')),
+            additional_env=model_env,
+            parameters=[{'ground_z': -0.131, 'follow_distance': 1.5, 'threads': 3}]),
     ])

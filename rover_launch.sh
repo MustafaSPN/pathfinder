@@ -17,6 +17,9 @@ ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_
 OAK="${OAK:-1}"
 # Canli harita (RTAB-Map). Kapatmak icin: HARITA=0 ./rover_launch.sh
 HARITA="${HARITA:-1}"
+ROAD_PERCEPTION="${ROAD_PERCEPTION:-1}"
+PERSON_FOLLOWER="${PERSON_FOLLOWER:-1}"
+ROAD_NAV2="${ROAD_NAV2:-0}"
 
 # Her pencerenin ciktisi buraya yazilir (sonradan inceleme icin)
 LOGDIR="$HOME/ros2_ws/kayitlar/loglar/$(date +%Y%m%d_%H%M%S)"
@@ -70,7 +73,7 @@ fi
 # Eski session varsa temizle
 tmux kill-session -t $SESSION 2>/dev/null
 
-echo "Rover Sistemleri Baslatiliyor... (OAK=$OAK, NTRIP=$NTRIP, loglar: $LOGDIR)"
+echo "Rover Sistemleri Baslatiliyor... (OAK=$OAK, ROAD_PERCEPTION=$ROAD_PERCEPTION, ROAD_NAV2=$ROAD_NAV2, PERSON_FOLLOWER=$PERSON_FOLLOWER, NTRIP=$NTRIP, loglar: $LOGDIR)"
 mkdir -p "$LOGDIR"
 
 # ---------------------------------------------------------
@@ -155,7 +158,10 @@ if [ "$OAK" = "1" ]; then
     tmux send-keys "docker exec -it $CONTAINER bash" C-m
     sleep $DELAY
     tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
-    tmux send-keys "ros2 launch rover_bringup oak.launch.py" C-m
+    RP=false; [ "$ROAD_PERCEPTION" = "1" ] && RP=true
+    PF=false; [ "$PERSON_FOLLOWER" = "1" ] && PF=true
+    RN=false; [ "$ROAD_NAV2" = "1" ] && RN=true
+    tmux send-keys "ros2 launch rover_bringup oak.launch.py road_perception:=$RP road_nav2:=$RN person_follower:=$PF" C-m
 fi
 
 
