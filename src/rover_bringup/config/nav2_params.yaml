@@ -118,6 +118,7 @@ global_costmap:
       publish_frequency: 1.0
       resolution: 0.5
       track_unknown_space: false
+      trinary_costmap: false
       rolling_window: false
       always_send_full_costmap: true
       footprint: "[[0.43, 0.29], [0.43, -0.29], [-0.43, -0.29], [-0.43, 0.29]]"   # on/arka: anten 0.425 (kamera 0.32); yan: teker 0.28
@@ -153,7 +154,6 @@ global_costmap:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
         map_subscribe_transient_local: true
-        trinary_costmap: false
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
