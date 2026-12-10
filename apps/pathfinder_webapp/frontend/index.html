@@ -504,6 +504,7 @@ function applyTelemetry(t) {
     : "Yol modeli çalışmıyor";
 
   renderReadiness(t);
+  if (state.tab === "camera" && $("camImg").naturalWidth) $("camPh").hidden = true;
 
   $("statSpeed").textContent = `${fmt(t.vx, 2)} m/s`;
   $("statObstacle").textContent = per.en_yakin_m != null ? `${per.en_yakin_m} m` : (per.durum === "OK" ? "yok" : "-");
