@@ -87,7 +87,7 @@ def generate_launch_description():
             name='swegeo_gps_driver',
             output='screen',
             parameters=[{
-                'port': '/dev/ttyUSB0',
+                'port': '/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0',
                 'baudrate': 115200,
                 'message_type': 'ascii', # alici ASCII (#BESTPOSA/#HEADINGA) veriyor - 2026-10-20 olculdu
                 'ntrip_enable': ntrip is not None,
