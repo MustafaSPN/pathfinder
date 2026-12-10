@@ -57,9 +57,10 @@ def generate_launch_description():
         ),
         Node(
             package='rover_bringup',
-            executable='empty_map_pub',
-            name='empty_map_publisher',
-            output='screen'
+            executable='geo_map',
+            name='geo_map',
+            output='screen',
+            parameters=[{'map_dir': os.environ.get('SITE_MAP', '~/ros2_ws/maps/active')}]
         ),
         Node(
             package='rover_bringup',

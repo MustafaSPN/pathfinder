@@ -153,6 +153,7 @@ global_costmap:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
         map_subscribe_transient_local: true
+        trinary_costmap: false
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"

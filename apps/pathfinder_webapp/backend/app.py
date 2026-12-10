@@ -12,10 +12,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import re
+
 import numpy as np
 import rclpy
 from fastapi import FastAPI, WebSocket
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from geographic_msgs.msg import GeoPoint
 from geometry_msgs.msg import PoseStamped, Twist
@@ -25,13 +27,20 @@ from nav_msgs.msg import Path as NavPath
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from robot_localization.srv import FromLL, ToLL
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu, LaserScan, NavSatFix, NavSatStatus
 from std_msgs.msg import String
 from visualization_msgs.msg import Marker, MarkerArray
 
+try:
+    from rover_bringup.site_map import load_site_map
+except Exception:
+    load_site_map = None
+
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
+SITE_MAP_DIR = os.environ.get('SITE_MAP', '~/ros2_ws/maps/active')
+MISSION_DIR = Path(os.path.expanduser('~/ros2_ws/missions'))
 RECORDING_ROOT = os.path.expanduser('~/ros2_ws/kayitlar')
 RECORDING_EXCLUDE = (r'^/oak/(left|right)/.*$'
                      r'|^/oak/rgb/image_raw$'
@@ -195,6 +204,10 @@ class WebBridgeNode(Node):
         self.create_subscription(String, '/oak/scan_durum', self._on_oak_status, 10)
         self.create_subscription(String, '/person_follower/status', self._on_follower, 10)
         self.create_subscription(String, '/road_perception/status', self._on_road, 10)
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._site_status: Dict[str, Any] = {"available": False}
+        self.create_subscription(String, '/site_map/status', self._on_site_status, latched)
+        self._gps_hacc: Optional[float] = None
         for name, topic, _, _ in self._mux_inputs:
             self.create_subscription(Twist, topic, lambda m, n=name: self._mux_ts.__setitem__(n, time.time()), 10)
         self.create_subscription(Twist, '/cmd_vel_smoothed',
@@ -215,6 +228,8 @@ class WebBridgeNode(Node):
         self._gps_status_service = int(msg.status.service)
         self._gps_status_label = self._gps_label(msg)
         self._gps_ts = time.time()
+        cov = msg.position_covariance
+        self._gps_hacc = math.sqrt(max(float(cov[0]), float(cov[4]))) if msg.position_covariance_type and cov[0] > 0 else None
         add = True
         if self._trace:
             last = self._trace[-1]
@@ -225,6 +240,12 @@ class WebBridgeNode(Node):
             self._trace.append({"lat": self._lat, "lon": self._lon})
             if len(self._trace) > self._trace_max:
                 self._trace = self._trace[-self._trace_max:]
+
+    def _on_site_status(self, msg: String):
+        try:
+            self._site_status = json.loads(msg.data)
+        except ValueError:
+            pass
 
     def _gps_label(self, msg: NavSatFix) -> str:
         code = self._gps_status_code
@@ -498,7 +519,9 @@ class WebBridgeNode(Node):
             "vx": self._vx,
             "vyaw": self._vyaw,
             "gps_status": {"code": self._gps_status_code, "service": self._gps_status_service, "str": gps_label,
-                           "age_s": round(gps_age, 3) if gps_age is not None else None},
+                           "age_s": round(gps_age, 3) if gps_age is not None else None,
+                           "hacc_m": round(self._gps_hacc, 2) if self._gps_hacc is not None else None},
+            "site_map": self._site_status,
             "mission_state": self._mission_state,
             "stopped": self._stopped,
             "mission_active": self._current_goal_handle is not None,
@@ -1055,4 +1078,96 @@ async def api_cmd_vel_joy(payload: Dict[str, Any]):
     if ros_node._mission_state == "PERSON_FOLLOW" and (abs(linear) > 0.01 or abs(angular) > 0.5):
         ros_node.person_follow("stop")
     ros_node.publish_cmd_vel_joy(linear, angular)
+    return {"ok": True}
+
+
+site_map_cache: Dict[str, Any] = {"map": None, "png": None, "error": None}
+
+
+def site_map():
+    if site_map_cache["map"] is None and site_map_cache["error"] is None:
+        try:
+            if load_site_map is None:
+                raise RuntimeError("rover_bringup.site_map not importable")
+            site_map_cache["map"] = load_site_map(SITE_MAP_DIR)
+            if site_map_cache["map"] is None:
+                site_map_cache["error"] = "no map"
+        except Exception as e:
+            site_map_cache["error"] = str(e)
+    return site_map_cache["map"]
+
+
+@app.get("/api/site_map")
+async def api_site_map():
+    m = await asyncio.get_event_loop().run_in_executor(None, site_map)
+    if m is None:
+        return {"available": False, "error": site_map_cache["error"]}
+    return m.info()
+
+
+@app.get("/api/site_map.png")
+async def api_site_map_png():
+    m = await asyncio.get_event_loop().run_in_executor(None, site_map)
+    if m is None:
+        return Response(status_code=404)
+    if site_map_cache["png"] is None:
+        site_map_cache["png"] = await asyncio.get_event_loop().run_in_executor(None, m.render_png)
+    return Response(site_map_cache["png"], media_type="image/png", headers={"Cache-Control": "max-age=300"})
+
+
+@app.post("/api/site_map/snap")
+async def api_site_map_snap(payload: Dict[str, Any]):
+    m = await asyncio.get_event_loop().run_in_executor(None, site_map)
+    points = payload.get("points") or []
+    max_shift = float(payload.get("max_shift_m", 4.0))
+    if m is None:
+        return {"ok": True, "available": False,
+                "points": [{"status": "nomap", "lat": float(p["lat"]), "lon": float(p["lon"]), "shift_m": None} for p in points]}
+    return {"ok": True, "available": True,
+            "points": [m.classify(float(p["lat"]), float(p["lon"]), max_shift) for p in points]}
+
+
+def mission_path(name: str) -> Optional[Path]:
+    slug = re.sub(r"[^0-9A-Za-zçğıöşüÇĞİÖŞÜ _.-]", "", str(name)).strip()[:60]
+    if not slug or slug.startswith("."):
+        return None
+    return MISSION_DIR / f"{slug}.json"
+
+
+@app.get("/api/missions")
+async def api_missions():
+    if not MISSION_DIR.is_dir():
+        return {"ok": True, "missions": []}
+    items = []
+    for f in sorted(MISSION_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            items.append({"name": f.stem, "mode": d.get("mode"), "waypoints": d.get("waypoints", []),
+                          "saved": d.get("saved")})
+        except (OSError, ValueError):
+            continue
+    return {"ok": True, "missions": items}
+
+
+@app.post("/api/missions")
+async def api_missions_save(payload: Dict[str, Any]):
+    path = mission_path(payload.get("name", ""))
+    wps = payload.get("waypoints")
+    if path is None:
+        return {"ok": False, "error": "geçersiz görev adı"}
+    if not isinstance(wps, list) or not wps:
+        return {"ok": False, "error": "nokta yok"}
+    clean = [{"lat": float(w["lat"]), "lon": float(w["lon"])} for w in wps]
+    MISSION_DIR.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"mode": payload.get("mode", "PLANNER"), "waypoints": clean,
+                                "saved": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True, "name": path.stem}
+
+
+@app.delete("/api/missions/{name}")
+async def api_missions_delete(name: str):
+    path = mission_path(name)
+    if path is None or not path.is_file():
+        return {"ok": False, "error": "görev bulunamadı"}
+    path.unlink()
     return {"ok": True}
