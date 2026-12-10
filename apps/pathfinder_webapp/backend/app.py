@@ -195,6 +195,9 @@ class WebBridgeNode(Node):
         self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
         self.create_subscription(Odometry, '/odometry/global', self._on_map_odom, 10)
         self.create_subscription(Imu, self.heading_topic, self._on_heading, 10)
+        self._heading_ts = 0.0
+        self._imu_ts = 0.0
+        self.create_subscription(Imu, '/bno055/imu', lambda m: setattr(self, '_imu_ts', time.time()), 10)
         self.create_subscription(NavPath, '/plan', self._on_plan, 10)
         self.create_subscription(CompressedImage, '/oak/rgb/image_raw/compressed',
                                  lambda m: self._cam_frame('rgb', m), self._cam_qos)
@@ -274,6 +277,7 @@ class WebBridgeNode(Node):
     def _on_heading(self, msg: Imu):
         q = msg.orientation
         self._heading_deg = quat_to_heading(q.x, q.y, q.z, q.w)
+        self._heading_ts = time.time()
 
     def _on_odom(self, msg: Odometry):
         self._vx = float(msg.twist.twist.linear.x)
@@ -515,7 +519,7 @@ class WebBridgeNode(Node):
         return {
             "lat": self._lat if self._lat is not None else 0.0,
             "lon": self._lon if self._lon is not None else 0.0,
-            "yaw_deg": self._heading_deg,
+            "yaw_deg": self._display_heading(),
             "vx": self._vx,
             "vyaw": self._vyaw,
             "gps_status": {"code": self._gps_status_code, "service": self._gps_status_service, "str": gps_label,
@@ -537,12 +541,22 @@ class WebBridgeNode(Node):
             "readiness": self._readiness(),
         }
 
+    def _display_heading(self) -> float:
+        if time.time() - self._heading_ts < 1.5:
+            return self._heading_deg
+        pose = self._fresh_map_pose()
+        if pose is not None:
+            return (90.0 - math.degrees(pose[3])) % 360.0
+        return self._heading_deg
+
     def _readiness(self) -> Dict[str, bool]:
         return {"localization": self._fresh_map_pose() is not None,
                 "planner": self._nav_client.server_is_ready(),
                 "controller": self._follow_client.server_is_ready(),
                 "gps_convert": self.fromll_client.service_is_ready(),
-                "obstacle_scan": time.time() - self._oak_scan_ts < 1.5}
+                "obstacle_scan": time.time() - self._oak_scan_ts < 1.5,
+                "imu": time.time() - self._imu_ts < 1.5,
+                "gps_heading": time.time() - self._heading_ts < 1.5}
 
     def _cancel_current_goal(self):
         gh = self._current_goal_handle

@@ -73,6 +73,8 @@ def generate_launch_description():
             executable='bno055',
             name='bno055',
             output='screen',
+            respawn=True,
+            respawn_delay=2.0,
             parameters=[{
                 'connection_type': 'uart',
                 'uart_port': '/dev/ttyAMA0',
