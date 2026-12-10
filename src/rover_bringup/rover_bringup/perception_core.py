@@ -15,6 +15,8 @@ class OnnxNet:
             ort.set_default_logger_severity(3)
             options = ort.SessionOptions()
             options.intra_op_num_threads = threads
+            options.inter_op_num_threads = 1
+            options.add_session_config_entry('session.intra_op.allow_spinning', '0')
             self.session = ort.InferenceSession(path, options, providers=['CPUExecutionProvider'])
             self.input_name = self.session.get_inputs()[0].name
             self.engine = 'onnxruntime ' + ort.__version__
