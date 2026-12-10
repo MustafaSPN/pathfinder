@@ -896,7 +896,7 @@ async def on_shutdown():
         ros_thread.join(timeout=2.0)
     if ros_node:
         ros_node.destroy_node()
-    rclpy.shutdown()
+    rclpy.try_shutdown()
 
 
 def image_to_jpeg(msg) -> Optional[bytes]:
