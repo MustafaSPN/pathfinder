@@ -132,10 +132,20 @@ def generate_launch_description():
             # yayinlanir. /odometry/local (odom) verilirse GPS noktasi odom cercevesinde cikar,
             # kuresel EKF onu kendi tahmin ettigi map->odom ile donusturur -> kendini besleyen
             # dongu -> EKF iraksar (2026-10-20: map->base_link ~93.000 km, Nav2 "out of bounds").
-            ('odometry/filtered', '/odometry/global')
+            ('odometry/filtered', '/odometry/global'),
+            ('odometry/gps', '/odometry/gps_raw')
         ],
         arguments=['--ros-args', '--log-level', 'warn']
         ),  
+
+        Node(
+            package='rover_bringup',
+            executable='localization_filter',
+            name='localization_filter',
+            output='screen',
+            respawn=True,
+            respawn_delay=2.0
+        ),
 
         # ---------------------------------------------
         # 4. GLOBAL EKF

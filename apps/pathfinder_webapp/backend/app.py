@@ -114,7 +114,7 @@ class WebBridgeNode(Node):
         self.gps_topic = p("gps_topic", "/fix").value
         self.odom_topic = p("odom_topic", "/odometry/local").value
         self.cmd_vel_topic = p("cmd_vel_topic", "/cmd_vel_stop").value
-        self.heading_topic = p("heading_topic", "/gps/imu").value
+        self.heading_topic = p("heading_topic", "/gps/heading").value
         self.use_planner_mission = p("use_planner_mission", False).value
         self.fallback_route = p("fallback_route", True).value
         self.joy_accel = p("joy_accel", 0.8).value

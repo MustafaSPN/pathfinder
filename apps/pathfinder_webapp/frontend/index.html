@@ -752,7 +752,7 @@ function readinessItems(t) {
       { name: "Kontrolcü", ok: r.controller, req: true },
       { name: "Engel taraması", ok: r.obstacle_scan, req: true, val: `${((h.camera_hz || {}).scan) || 0} Hz` },
       { name: "IMU (BNO055)", ok: r.imu, req: true, val: r.imu ? "" : "veri yok" },
-      { name: "GPS yönü (çift anten)", ok: r.gps_heading, warn: !r.gps_heading, val: r.gps_heading ? "" : "yok: yön yalnız IMU'dan" },
+      { name: "Mutlak yön (GPS + IMU)", ok: r.gps_heading, warn: !r.gps_heading, val: r.gps_heading ? "" : "henüz yok: 2-3 m düz sür" },
       { name: "GPS", ok: gpsRtk, warn: !gpsRtk && gpsUsable, val: g === "No GPS" || g === "UNKNOWN" ? "yok" : `${g}${gs.hacc_m ? ` · ±${fmt(gs.hacc_m, 1)} m` : ""}` },
       { name: "GPS → harita", ok: r.gps_convert },
       { name: "Saha haritası", ok: sm.anchored, warn: sm.available && !sm.anchored, val: sm.available ? (sm.anchored ? `${sm.name} · Nav2'de` : "GPS bekleniyor") : "yok" },
