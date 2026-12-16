@@ -975,7 +975,10 @@ class WebBridgeNode(Node):
         self._joy_current = (lin, ang)
         msg = Twist()
         msg.linear.x = lin
-        msg.angular.z = ang
+        # MK-mini (Ackermann): joystick direksiyon simidi gibi davranir. Twist'te angular.z govdenin donus
+        # hizidir; geri giderken ayni yone donmek icin tekerler ters cevrilir (ESP: aci = atan(L*wz/v)).
+        # Elle surucu ise "sola = tekerler sola" bekler -> geri giderken isaret cevrilir. Nav2 etkilenmez.
+        msg.angular.z = -ang if lin < 0.0 else ang
         self.cmd_vel_joy_pub.publish(msg)
         if lin == 0.0 and ang == 0.0 and self._joy_target == (0.0, 0.0):
             self._joy_active = False
