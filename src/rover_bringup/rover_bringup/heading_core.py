@@ -9,7 +9,9 @@ def wrap(a):
 
 
 class HeadingFusion:
-    WHEEL_YAW_SCALE = 1.0 / 1.32
+    # MK-mini: odom_esp donus hizi direksiyon acisindan (bisiklet modeli), kayma duzeltmesi gerekmez.
+    # (Paletli/kaymali surus icin 1/1.32 idi.)
+    WHEEL_YAW_SCALE = 1.0
     IMU_TIMEOUT = 0.5
     MAX_STEP = 0.5
     MIN_TRAVEL = 1.5

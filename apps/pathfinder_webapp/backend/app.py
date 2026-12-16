@@ -29,8 +29,9 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from robot_localization.srv import FromLL, ToLL
-from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Imu, LaserScan, NavSatFix, NavSatStatus
-from std_msgs.msg import String
+from sensor_msgs.msg import BatteryState, CameraInfo, CompressedImage, Image, Imu, LaserScan, NavSatFix, NavSatStatus
+from std_msgs.msg import Bool, String, UInt8
+from rclpy.qos import qos_profile_sensor_data
 from visualization_msgs.msg import Marker, MarkerArray
 
 try:
@@ -198,6 +199,25 @@ class WebBridgeNode(Node):
         self._heading_ts = 0.0
         self._imu_ts = 0.0
         self.create_subscription(Imu, '/bno055/imu', lambda m: setattr(self, '_imu_ts', time.time()), 10)
+
+        # MK-mini ESP32 (2026-12-16): durum, batarya, acil stop; isik komutlari
+        self._veh: Dict[str, Any] = {}
+        self._veh_ts = 0.0
+        self._batt: Dict[str, Any] = {}
+        self._batt_ts = 0.0
+        self._veh_estop: Optional[bool] = None
+        self._veh_estop_ts = 0.0
+        self.create_subscription(String, '/mkmini/status', self._on_veh_status, qos_profile_sensor_data)
+        self.create_subscription(BatteryState, '/mkmini/battery', self._on_battery, qos_profile_sensor_data)
+        self.create_subscription(Bool, '/mkmini/estop_state', self._on_veh_estop, qos_profile_sensor_data)
+        # Istenen isik modu (mkmini_aux ya da bu panel yayinlar). ESP durumundaki cmd.turn anlik cikistir
+        # (otomatik modda duz giderken 0), istenen mod oradan okunamaz.
+        self._turn_req: Optional[int] = None
+        self._clear_req: Optional[bool] = None
+        self.create_subscription(UInt8, '/mkmini/turn_signal', lambda m: setattr(self, '_turn_req', int(m.data)), 10)
+        self.create_subscription(Bool, '/mkmini/clearance_light', lambda m: setattr(self, '_clear_req', bool(m.data)), 10)
+        self.turn_pub = self.create_publisher(UInt8, '/mkmini/turn_signal', 10)
+        self.clear_pub = self.create_publisher(Bool, '/mkmini/clearance_light', 10)
         self.create_subscription(NavPath, '/plan', self._on_plan, 10)
         self.create_subscription(CompressedImage, '/oak/rgb/image_raw/compressed',
                                  lambda m: self._cam_frame('rgb', m), self._cam_qos)
@@ -351,6 +371,60 @@ class WebBridgeNode(Node):
             self.destroy_subscription(sub)
             self._stream_subs[kind] = None
             self._cam.pop(kind, None)
+
+    def _on_veh_status(self, msg):
+        try:
+            self._veh = json.loads(msg.data)
+            self._veh_ts = time.time()
+        except ValueError:
+            pass
+
+    def _on_battery(self, msg):
+        f = lambda x: round(float(x), 2) if math.isfinite(x) else None
+        self._batt = {"v": f(msg.voltage), "a": f(msg.current), "soc": f(msg.percentage * 100.0),
+                      "temp": f(msg.temperature), "status": int(msg.power_supply_status),
+                      "health": int(msg.power_supply_health)}
+        self._batt_ts = time.time()
+
+    def _on_veh_estop(self, msg):
+        self._veh_estop = bool(msg.data)
+        self._veh_estop_ts = time.time()
+
+    def set_lights(self, turn: Optional[int] = None, clearance: Optional[bool] = None):
+        if turn is not None:
+            self.turn_pub.publish(UInt8(data=int(turn)))
+        if clearance is not None:
+            self.clear_pub.publish(Bool(data=bool(clearance)))
+
+    def vehicle(self) -> Dict[str, Any]:
+        now = time.time()
+        v = self._veh if now - self._veh_ts < 2.0 else {}
+        out: Dict[str, Any] = {"online": bool(v) and v.get("veh") == 1}
+        if v:
+            cmd, stop, fault, lamp = v.get("cmd", {}), v.get("stop", {}), v.get("fault", {}), v.get("lamp", {})
+            out.update({
+                "esp": True,
+                "mode": v.get("mode"), "gear": v.get("gear"), "v": v.get("v"), "steer": v.get("steer"),
+                "odo_m": v.get("odo_m"), "timeout": bool(cmd.get("timeout")),
+                "hw_estop": bool(stop.get("hw_estop")), "sw_estop": bool(stop.get("sw_estop")),
+                "bumper": bool(stop.get("bumper_f") or stop.get("bumper_r")),
+                "fault_level": fault.get("level"), "rc_off": bool(fault.get("rc_off")),
+                "rc_lost": bool(fault.get("rc_lost")),
+                "turn_out": cmd.get("turn") if cmd.get("lights") else 255, "clear_out": bool(cmd.get("clear")),
+                "lamp_turn": lamp.get("turn"), "lamp_clear": bool(lamp.get("clear")),
+                "can": (v.get("can") or {}).get("st"),
+            })
+            if not self._batt or now - self._batt_ts > 3.0:
+                b = v.get("bat", {})
+                self._batt = {"v": b.get("v"), "a": b.get("a"), "soc": b.get("soc"), "temp": b.get("tmax")}
+        else:
+            out["esp"] = False
+        out["turn_req"] = self._turn_req
+        out["clear_req"] = self._clear_req
+        out["battery"] = self._batt if now - self._batt_ts < 5.0 or v else {}
+        if now - self._veh_estop_ts < 2.0:
+            out["estop"] = self._veh_estop
+        return out
 
     def _active_source(self) -> str:
         now = time.time()
@@ -539,7 +613,12 @@ class WebBridgeNode(Node):
             "follower": self._follower if now - self._follower_ts < 2.0 else {"state": "OFFLINE"},
             "road": self._road if now - self._road_ts < 3.0 else {"ready": False},
             "readiness": self._readiness(),
+            "vehicle": self.vehicle(),
         }
+
+    def _vehicle_ready(self) -> bool:
+        v = self.vehicle()
+        return bool(v.get("online") and v.get("mode") == 0 and not v.get("estop"))
 
     def _display_heading(self) -> float:
         if time.time() - self._heading_ts < 1.5:
@@ -556,6 +635,7 @@ class WebBridgeNode(Node):
                 "gps_convert": self.fromll_client.service_is_ready(),
                 "obstacle_scan": time.time() - self._oak_scan_ts < 1.5,
                 "imu": time.time() - self._imu_ts < 1.5,
+                "vehicle": self._vehicle_ready(),
                 "gps_heading": time.time() - self._heading_ts < 1.5}
 
     def _cancel_current_goal(self):
@@ -1024,6 +1104,17 @@ async def api_stop(payload: Optional[Dict[str, Any]] = None):
         return {"ok": True, "state": "resumed"}
     ros_node.emergency_stop()
     return {"ok": True, "state": "stopped"}
+
+
+@app.post("/api/lights")
+async def api_lights(payload: Dict[str, Any]):
+    # turn: 0 kapali, 1 sol, 2 sag, 3 dortlu, 4 otomatik, 255 VCU'ya birak; clearance: park lambasi
+    turn = payload.get("turn")
+    if turn is not None and int(turn) not in (0, 1, 2, 3, 4, 255):
+        return {"ok": False, "error": "gecersiz sinyal"}
+    clearance = payload.get("clearance")
+    ros_node.set_lights(None if turn is None else int(turn), None if clearance is None else bool(clearance))
+    return {"ok": True}
 
 
 @app.post("/api/mission")

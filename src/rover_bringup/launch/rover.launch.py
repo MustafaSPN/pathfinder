@@ -2,8 +2,14 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch_ros.actions import Node
-from launch.actions import TimerAction  # <--- 1. BU IMPORT'U EKLE
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 import yaml
+
+# MK-mini (2026-12-16): BNO055 cikarildi (ileride OAK-D IMU). Takiliysa: IMU=1 ./rover_launch.sh
+# ya da ros2 launch rover_bringup rover.launch.py imu:=true
+IMU_DEFAULT = 'true' if os.environ.get('IMU', '0') == '1' else 'false'
 
 # NTRIP hesap bilgileri git'e girmez: ~/ros2_ws/ntrip_secrets.yaml (ornek: ntrip_secrets.example.yaml)
 NTRIP_SECRETS = os.path.expanduser(os.environ.get('NTRIP_SECRETS', '~/ros2_ws/ntrip_secrets.yaml'))
@@ -39,7 +45,29 @@ def generate_launch_description():
     ntrip = ntrip_hesabi()
 
 
+    lc = LaunchConfiguration
     return LaunchDescription([
+        DeclareLaunchArgument('imu', default_value=IMU_DEFAULT,
+                              description='BNO055 IMU dugumu (MK-mini: takili degil)'),
+        # MK-mini ESP32 yardimcisi: acilista sinyal/vites, web STOP -> mkmini/estop
+        DeclareLaunchArgument('turn_signal', default_value='4',
+                              description='0 kapali, 1 sol, 2 sag, 3 dortlu, 4 otomatik, 255 VCU'),
+        DeclareLaunchArgument('clearance_light', default_value='false'),
+        DeclareLaunchArgument('gear', default_value='0', description='0 otomatik, 1 P, 2 R, 3 N, 4 D'),
+        DeclareLaunchArgument('stop_to_estop', default_value='true',
+                              description='/cmd_vel_stop (web STOP) gelince mkmini/estop da basilsin'),
+        Node(
+            package='rover_bringup',
+            executable='mkmini_aux',
+            name='mkmini_aux',
+            output='screen',
+            parameters=[{
+                'turn_signal': lc('turn_signal'),
+                'clearance_light': lc('clearance_light'),
+                'gear': lc('gear'),
+                'stop_to_estop': lc('stop_to_estop'),
+            }]
+        ),
         # 1. Robot Modelini Yayınla (URDF)
         Node(
             package='robot_state_publisher',
@@ -60,7 +88,10 @@ def generate_launch_description():
             executable='geo_map',
             name='geo_map',
             output='screen',
-            parameters=[{'map_dir': os.environ.get('SITE_MAP', '~/ros2_ws/maps/active')}]
+            # MK-mini: Hybrid-A* 0.5 m hucrede kaba yol uretiyordu (hucre merkezine oturma -> 25 cm zigzag).
+            # 0.2 m x 400 m = yine 2000x2000 hucre (bellek/CPU ayni); saha haritasi ~80x150 m.
+            parameters=[{'map_dir': os.environ.get('SITE_MAP', '~/ros2_ws/maps/active'),
+                         'resolution': 0.2, 'size_m': 400.0}]
         ),
         Node(
             package='rover_bringup',
@@ -73,6 +104,7 @@ def generate_launch_description():
             executable='bno055',
             name='bno055',
             output='screen',
+            condition=IfCondition(lc('imu')),
             respawn=True,
             respawn_delay=2.0,
             parameters=[{

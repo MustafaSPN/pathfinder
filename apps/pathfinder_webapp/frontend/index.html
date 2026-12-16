@@ -230,6 +230,8 @@
   </div>
   <span class="sys" id="sysState"><i></i><span>BAĞLANIYOR</span></span>
   <div class="chips">
+    <span class="chip" id="chipVehicle">Araç <b>-</b></span>
+    <span class="chip" id="chipBattery">Batarya <b>-</b></span>
     <span class="chip" id="chipGps">GPS <b>-</b></span>
     <span class="chip" id="chipSource">Sürücü <b>-</b></span>
     <span class="chip" id="chipCollision">Koruma <b>-</b></span>
@@ -349,6 +351,25 @@
     </div>
 
     <div class="pane" id="pane-drive">
+      <div class="sec" id="vehicleSec">
+        <h3>Araç (MK-mini) <span class="hint" style="margin:0" id="vehState">-</span></h3>
+        <div class="grid2" id="vehGrid"></div>
+        <h3 style="margin-top:12px">Işıklar</h3>
+        <div class="seg" id="turnSeg">
+          <button data-turn="1" title="Sol sinyal">◀ Sol</button>
+          <button data-turn="3" title="Dörtlü flaşör">⚠ Dörtlü</button>
+          <button data-turn="2" title="Sağ sinyal">Sağ ▶</button>
+        </div>
+        <div class="seg" id="turnSeg2" style="margin-top:6px">
+          <button data-turn="4" title="Direksiyona göre sinyal, arızada dörtlü">Otomatik</button>
+          <button data-turn="0" title="Sinyaller kapalı">Kapalı</button>
+          <button data-turn="255" title="Işıkları araç (VCU) yönetsin">Araca bırak</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button class="grow" id="clearBtn" title="Park (gabari) lambası">Park lambası</button>
+        </div>
+        <p class="hint">Kumanda her zaman önceliklidir: SWA yukarıdayken araç kumandadadır, ROS komutları uygulanmaz.</p>
+      </div>
       <div class="sec">
         <div class="joywrap"><div class="joy" id="joy"><div class="knob" id="knob"></div></div></div>
         <p class="hint" style="text-align:center" id="joyOut"></p>
@@ -750,8 +771,9 @@ function readinessItems(t) {
       { name: "Konum (EKF)", ok: r.localization, req: true },
       { name: "Planlayıcı", ok: r.planner, req: true },
       { name: "Kontrolcü", ok: r.controller, req: true },
-      { name: "Engel taraması", ok: r.obstacle_scan, req: true, val: `${((h.camera_hz || {}).scan) || 0} Hz` },
-      { name: "IMU (BNO055)", ok: r.imu, req: true, val: r.imu ? "" : "veri yok" },
+      { name: "Araç (MK-mini)", ok: r.vehicle, req: true, val: vehicleText(t.vehicle || {}) },
+      { name: "Engel taraması", ok: r.obstacle_scan, val: r.obstacle_scan ? `${((h.camera_hz || {}).scan) || 0} Hz` : "kapalı (kör sürüş)" },
+      { name: "IMU", ok: r.imu, val: r.imu ? "" : "takılı değil (yön teker odometrisinden)" },
       { name: "Mutlak yön (GPS + IMU)", ok: r.gps_heading, warn: !r.gps_heading, val: r.gps_heading ? "" : "henüz yok: 2-3 m düz sür" },
       { name: "GPS", ok: gpsRtk, warn: !gpsRtk && gpsUsable, val: g === "No GPS" || g === "UNKNOWN" ? "yok" : `${g}${gs.hacc_m ? ` · ±${fmt(gs.hacc_m, 1)} m` : ""}` },
       { name: "GPS → harita", ok: r.gps_convert },
@@ -878,6 +900,47 @@ $("recBtn").onclick = async () => {
 
 function setChip(id, text, cls) { const el = $(id); el.querySelector("b").textContent = text; el.className = "chip" + (cls ? " " + cls : ""); }
 function setSys(text, cls) { const el = $("sysState"); el.className = "sys " + cls; el.querySelector("span").textContent = text; }
+const VEH_MODE = { 0: "otonom (CAN)", 1: "kumanda", 2: "stop", 255: "yanıt yok" };
+const VEH_GEAR = { 0: "-", 1: "P", 2: "R", 3: "N", 4: "D" };
+const TURN_TXT = { 0: "kapalı", 1: "sol", 2: "sağ", 3: "dörtlü", 4: "otomatik", 255: "araçta" };
+function vehicleText(v) {
+  if (!v.esp) return "ESP yok";
+  if (!v.online) return "araç yanıt vermiyor";
+  if (v.estop) return "ACİL STOP" + (v.hw_estop ? " (buton)" : (v.bumper ? " (tampon)" : (v.sw_estop ? " (yazılım)" : "")));
+  if (v.mode !== 0) return VEH_MODE[v.mode] || `mod ${v.mode}`;
+  return v.fault_level ? `arıza ${v.fault_level}` : "hazır";
+}
+function signalText(v) {
+  const req = v.turn_req, out = v.turn_out;
+  if (req == null) return TURN_TXT[out] ?? "-";
+  if (req === 4) return `otomatik · şu an ${TURN_TXT[out] ?? "-"}`;
+  return TURN_TXT[req] ?? "-";
+}
+function renderVehicle(t) {
+  const v = t.vehicle || {}, b = v.battery || {};
+  const txt = vehicleText(v), ok = v.esp && v.online && v.mode === 0 && !v.estop;
+  setChip("chipVehicle", txt, ok ? (v.fault_level ? "warn" : "ok") : (v.esp && v.mode === 1 ? "warn" : "bad"));
+  const soc = b.soc != null ? Math.round(b.soc) : null;
+  setChip("chipBattery", soc != null ? `%${soc}${b.v != null ? ` · ${fmt(b.v, 1)} V` : ""}` : "-", soc == null ? "" : (soc < 20 ? "bad" : (soc < 40 ? "warn" : "ok")));
+  $("vehState").textContent = txt;
+  const rows = [
+    ["Mod", v.esp ? (VEH_MODE[v.mode] ?? "-") : "-"], ["Vites", v.esp ? (VEH_GEAR[v.gear] ?? "-") : "-"],
+    ["Hız", v.v != null ? `${fmt(v.v, 2)} m/s` : "-"], ["Direksiyon", v.steer != null ? `${fmt(v.steer, 1)}°` : "-"],
+    ["Batarya", soc != null ? `%${soc}` : "-"], ["Gerilim / akım", b.v != null ? `${fmt(b.v, 1)} V · ${fmt(b.a ?? 0, 1)} A` : "-"],
+    ["Acil stop", v.estop == null ? "-" : (v.estop ? "BASILI" : "yok")], ["Arıza seviyesi", v.fault_level ?? "-"],
+    ["Kumanda", v.esp ? (v.rc_off ? "kapalı" : (v.rc_lost ? "sinyal yok" : "açık")) : "-"], ["Sinyal", v.esp ? signalText(v) : "-"],
+  ];
+  $("vehGrid").innerHTML = rows.map(([k, x]) => `<div class="metric"><span>${k}</span><b>${x}</b></div>`).join("");
+  for (const seg of [$("turnSeg"), $("turnSeg2")])
+    for (const btn of seg.querySelectorAll("button")) btn.classList.toggle("on", v.esp && String(v.turn_req ?? v.turn_out) === btn.dataset.turn);
+  const clr = v.clear_req ?? v.clear_out;
+  $("clearBtn").classList.toggle("primary", !!clr);
+  $("clearBtn").textContent = clr ? "Park lambası açık" : "Park lambası";
+}
+for (const seg of ["turnSeg", "turnSeg2"])
+  $(seg).onclick = (e) => { const b = e.target.closest("button"); if (b) post("/api/lights", { turn: Number(b.dataset.turn) }).catch(() => {}); };
+$("clearBtn").onclick = () => post("/api/lights", { clearance: !(((state.tel || {}).vehicle || {}).clear_req ?? ((state.tel || {}).vehicle || {}).clear_out) }).catch(() => {});
+
 const SOURCE = { NONE: "boşta", JOYSTICK: "elle", NAV2: "otonom", STOP: "STOP", PERCEPTION_LOSS: "algı kaybı" };
 const COLLISION = { STANDBY: "beklemede", NORMAL: "normal", SLOW: "yavaşlatıyor", STOP: "DURDURDU" };
 const MISSION = { MISSION_STARTED: ["Görevde", "acc"], MISSION_SUCCEEDED: ["Görev tamamlandı", "ok"], MISSION_CANCELED: ["Görev iptal edildi", "warn"],
@@ -922,6 +985,7 @@ function renderHealth(t) {
 
 function applyTelemetry(t) {
   state.tel = t;
+  renderVehicle(t);
   const h = t.health || {}, gs = t.gps_status || {};
   const g = gs.str || h.gps || "-", gpsNone = g === "No GPS" || g === "UNKNOWN" || g === "-";
   setChip("chipGps", gpsNone ? "yok" : `${g}${gs.hacc_m ? ` ±${fmt(gs.hacc_m, 1)} m` : ""}`, /RTK FIX/i.test(g) ? "ok" : (/float|3D/i.test(g) ? "warn" : "bad"));

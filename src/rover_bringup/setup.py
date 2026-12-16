@@ -38,6 +38,7 @@ setup(
             'derinlik_hizala = rover_bringup.derinlik_hizala:main',
             'road_perception = rover_bringup.road_perception:main',
             'person_follower = rover_bringup.person_follower:main',
+            'mkmini_aux = rover_bringup.mkmini_aux:main',
         ],
     },
 )

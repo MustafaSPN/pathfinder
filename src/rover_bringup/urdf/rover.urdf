@@ -1,143 +1,90 @@
 <?xml version="1.0"?>
-<robot name="rover_bot">
+<!--
+  Yuhesen MK-mini (Ackermann: on aks direksiyonlu, arka aks surulen). Olculer: MK-mini User Manual V3.0.0
+    govde 900 x 600 x 310 mm, aks mesafesi 600 mm, iz genisligi 518 mm,
+    teker capi 240 mm, yerden yukseklik 93 mm, en kucuk donus yaricapi 1.6 m
 
-  <material name="blue">
-    <color rgba="0 0 0.8 1"/>
-  </material>
-  
-  <material name="black">
-    <color rgba="0 0 0 1"/>
-  </material>
+  base_link = ARKA AKS ORTASI, teker merkezi yuksekliginde (yerden 0.12 m).
+  ESP32 odometrisi (odom_esp) bu noktayi verir; Ackermann donme merkezi de burasidir.
+  base_footprint = base_link'in tam altinda, zeminde.
 
-  <material name="red">
-    <color rgba="1 0 0 1"/>
-  </material>
+  VARSAYIM: arka cikinti (arka aksin arkasinda kalan govde) 0.15 m kabul edildi (kilavuzda yok,
+  govde akslara gore ortali varsayildi). Olculunce CHASSIS_REAR ile footprint'leri birlikte duzeltin.
+    govde x araligi: -0.15 .. +0.75, y: -0.30 .. +0.30
+-->
+<robot name="mkmini">
 
-  <!-- Base Link: Geometric Center of the Chassis -->
+  <material name="blue"><color rgba="0 0 0.8 1"/></material>
+  <material name="black"><color rgba="0 0 0 1"/></material>
+  <material name="red"><color rgba="1 0 0 1"/></material>
+
   <link name="base_link">
     <visual>
-      <geometry>
-        <!-- Chassis Box: 50cm x 40cm x 17cm -->
-        <box size="0.5 0.4 0.17"/>
-      </geometry>
+      <!-- govde merkezi: x = (0.75 - 0.15) / 2 = 0.30; alt yuzey yerden 0.093 -> z = 0.093 + 0.155 - 0.12 -->
+      <origin xyz="0.30 0 0.128" rpy="0 0 0"/>
+      <geometry><box size="0.9 0.6 0.31"/></geometry>
       <material name="blue"/>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
     </visual>
   </link>
 
   <link name="base_footprint"/>
-
-  <joint name="base_joint" type="fixed">
+  <joint name="base_footprint_joint" type="fixed">
     <parent link="base_link"/>
     <child link="base_footprint"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <origin xyz="0 0 -0.12" rpy="0 0 0"/>
   </joint>
 
-  <!-- gps_link -->
-  <!-- Previous config: Relative to Geometric Center: +0.39m -->
+  <!-- GECICI: GNSS anten konumu henuz olculmedi (kullanici verecek). Govde ortasi, ust yuzey ustu varsayildi. -->
   <link name="gps_link">
-    <visual>
-      <geometry>
-        <box size="0.05 0.05 0.02"/>
-      </geometry>
-      <material name="black"/>
-    </visual>
+    <visual><geometry><box size="0.05 0.05 0.02"/></geometry><material name="black"/></visual>
   </link>
-
   <joint name="gps_joint" type="fixed">
     <parent link="base_link"/>
     <child link="gps_link"/>
-    <origin xyz="0.39 0 0.1" rpy="0 0 0"/>
+    <origin xyz="0.30 0 0.30" rpy="0 0 0"/>
   </joint>
 
-  <!-- imu_link -->
-  <!-- 10cm inside from front. Front is at +0.25 (since length is 0.5).
-       Position: 0.25 - 0.10 = 0.15 -->
+  <!-- GECICI: IMU su an takili degil (BNO055 cikarildi, ileride OAK-D IMU). Govde ortasi varsayildi. -->
   <link name="imu_link">
-    <visual>
-      <geometry>
-        <box size="0.05 0.05 0.02"/>
-      </geometry>
-      <material name="red"/>
-    </visual>
+    <visual><geometry><box size="0.05 0.05 0.02"/></geometry><material name="red"/></visual>
   </link>
-
   <joint name="imu_joint" type="fixed">
     <parent link="base_link"/>
     <child link="imu_link"/>
-    <origin xyz="0.15 0 0.1" rpy="0 0 0"/>
+    <origin xyz="0.30 0 0.15" rpy="0 0 0"/>
   </joint>
 
-  <!-- Front Left Wheel -->
+  <!-- Tekerler: yaricap 0.12, genislik ~0.09 (gorsel), iz 0.518 -> y = +-0.259 -->
   <link name="front_left_wheel">
-    <visual>
-      <geometry>
-        <cylinder radius="0.096" length="0.07"/>
-      </geometry>
-      <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-    </visual>
+    <visual><origin rpy="1.5708 0 0"/><geometry><cylinder radius="0.12" length="0.09"/></geometry><material name="black"/></visual>
   </link>
-
   <joint name="front_left_wheel_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="front_left_wheel"/>
-    <origin xyz="0.15 0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <parent link="base_link"/><child link="front_left_wheel"/>
+    <origin xyz="0.60 0.259 0" rpy="0 0 0"/>
   </joint>
 
-  <!-- Front Right Wheel -->
   <link name="front_right_wheel">
-    <visual>
-      <geometry>
-        <cylinder radius="0.096" length="0.07"/>
-      </geometry>
-      <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-    </visual>
+    <visual><origin rpy="1.5708 0 0"/><geometry><cylinder radius="0.12" length="0.09"/></geometry><material name="black"/></visual>
   </link>
-
   <joint name="front_right_wheel_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="front_right_wheel"/>
-    <origin xyz="0.15 -0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <parent link="base_link"/><child link="front_right_wheel"/>
+    <origin xyz="0.60 -0.259 0" rpy="0 0 0"/>
   </joint>
 
-  <!-- Rear Left Wheel -->
   <link name="rear_left_wheel">
-    <visual>
-      <geometry>
-        <cylinder radius="0.096" length="0.07"/>
-      </geometry>
-      <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-    </visual>
+    <visual><origin rpy="1.5708 0 0"/><geometry><cylinder radius="0.12" length="0.09"/></geometry><material name="black"/></visual>
   </link>
-
   <joint name="rear_left_wheel_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="rear_left_wheel"/>
-    <origin xyz="-0.15 0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <parent link="base_link"/><child link="rear_left_wheel"/>
+    <origin xyz="0 0.259 0" rpy="0 0 0"/>
   </joint>
 
-  <!-- Rear Right Wheel -->
   <link name="rear_right_wheel">
-    <visual>
-      <geometry>
-        <cylinder radius="0.096" length="0.07"/>
-      </geometry>
-      <material name="black"/>
-      <origin xyz="0 0 0" rpy="1.5708 0 0"/>
-    </visual>
+    <visual><origin rpy="1.5708 0 0"/><geometry><cylinder radius="0.12" length="0.09"/></geometry><material name="black"/></visual>
   </link>
-
   <joint name="rear_right_wheel_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="rear_right_wheel"/>
-    <origin xyz="-0.15 -0.235 -0.035" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <parent link="base_link"/><child link="rear_right_wheel"/>
+    <origin xyz="0 -0.259 0" rpy="0 0 0"/>
   </joint>
 
 </robot>

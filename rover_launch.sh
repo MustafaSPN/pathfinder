@@ -11,12 +11,16 @@ NTRIP="${NTRIP:-0}"
 
 # HER PENCERE ICIN GECERLI ROS AYARLARI (BURAYA EKLENDI)
 # Bu komut zinciri her pane acildiginda calisacak
-ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_ID=0 && export ROS_LOCALHOST_ONLY=0 && export NTRIP=$NTRIP"
+# MK-mini (2026-12-16): BNO055 cikarildi -> IMU=0 varsayilan (takiliysa IMU=1 ./rover_launch.sh)
+IMU="${IMU:-0}"
+ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_ID=0 && export ROS_LOCALHOST_ONLY=0 && export NTRIP=$NTRIP && export IMU=$IMU"
 
-# OAK kamera + engel taramasi (oak.launch.py). Kapatmak icin: OAK=0 ./rover_launch.sh
-OAK="${OAK:-1}"
-# Canli harita (RTAB-Map). Kapatmak icin: HARITA=0 ./rover_launch.sh
-HARITA="${HARITA:-1}"
+# MK-mini (2026-12-16): kamera henuz takili/ayarli degil -> kor surus (eski 4x2 gibi).
+# OAK kamera + engel taramasi (oak.launch.py). Acmak icin: OAK=1 ./rover_launch.sh
+# (Acmadan once oak.launch.py'deki kamera konumu/ground_z/body_box yeni base_link'e gore guncellenmeli.)
+OAK="${OAK:-0}"
+# Canli harita (RTAB-Map, kamera ister). Acmak icin: HARITA=1 ./rover_launch.sh
+HARITA="${HARITA:-0}"
 ROAD_PERCEPTION="${ROAD_PERCEPTION:-1}"
 PERSON_FOLLOWER="${PERSON_FOLLOWER:-1}"
 ROAD_NAV2="${ROAD_NAV2:-0}"
@@ -73,7 +77,7 @@ fi
 # Eski session varsa temizle
 tmux kill-session -t $SESSION 2>/dev/null
 
-echo "Rover Sistemleri Baslatiliyor... (OAK=$OAK, ROAD_PERCEPTION=$ROAD_PERCEPTION, ROAD_NAV2=$ROAD_NAV2, PERSON_FOLLOWER=$PERSON_FOLLOWER, NTRIP=$NTRIP, loglar: $LOGDIR)"
+echo "Rover Sistemleri Baslatiliyor... (MK-mini, IMU=$IMU, OAK=$OAK, HARITA=$HARITA, ROAD_PERCEPTION=$ROAD_PERCEPTION, ROAD_NAV2=$ROAD_NAV2, PERSON_FOLLOWER=$PERSON_FOLLOWER, NTRIP=$NTRIP, loglar: $LOGDIR)"
 mkdir -p "$LOGDIR"
 
 # ---------------------------------------------------------
