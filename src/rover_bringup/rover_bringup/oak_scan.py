@@ -1,7 +1,7 @@
 """OAK derinliginden engel taramasi (LaserScan) + algi kaybi korumasi.
 
 /oak/stereo/image_raw (16UC1, mm) + camera_info -> base_link'te noktalar ->
-zeminden yukseklik bandindaki noktalar engel -> 0.5 derecelik dilimlerde saglam
+zeminden (her karede bulunan zemin duzlemi, 2026-12-17) yukseklik bandindaki noktalar engel -> 0.5 derecelik dilimlerde saglam
 yakin mesafe (dusuk yuzdelik) -> /oak/scan (frame base_link).
 
 Gurultu (2026-12-07 olcum: 3-6 m'de titreme ort 11 cm, maks 53 cm):
@@ -62,6 +62,16 @@ class OakScan(Node):
         self.min_period = 0.9 / max(float(p('rate_hz', 20.0).value), 0.1)
         self.nbins = int(p('bins', 720).value)
         self.hist = []  # (yaw, ranges) son taramalar
+        # Zemin duzlemi tahmini (2026-12-17): arac egimli dururken / zemin hafif yukselirken zemin engel
+        # sayilmasin. Her karede z = a + b*x + c*y duzlemi RANSAC ile bulunur, engel yuksekligi buna gore.
+        self.gfit = bool(p('ground_fit', True).value)
+        self.g_slope = math.tan(math.radians(float(p('ground_max_slope_deg', 15.0).value)))
+        self.g_anchor_x = float(p('ground_anchor_x', 0.3).value)     # dingiller arasi temas noktasi
+        self.g_anchor_tol = float(p('ground_anchor_tol', 0.12).value)  # orada zemin ground_z +- bu
+        self.g_xmin, self.g_xmax = 0.8, 5.0
+        self.plane = np.array([self.ground_z, 0.0, 0.0])               # a, b, c (yumusatilmis)
+        self.plane_ok = False
+        self.rng = np.random.default_rng(0)
 
         self.tf_buf = Buffer()
         self.tf_lis = TransformListener(self.tf_buf, self)
@@ -128,7 +138,10 @@ class OakScan(Node):
         seen = np.zeros(self.nbins, bool)
         seen[idx[r <= self.range_max]] = True
 
-        hgt = zz - self.ground_z
+        if self.gfit:
+            self.fit_ground(x, y, zz)
+        a, b, c = self.plane
+        hgt = zz - (a + b * x + c * y)
         ob = (hgt >= self.obst_min_h) & (hgt <= self.obst_max_h) & (r >= self.range_min) & (r <= self.range_max)
         ranges = np.full(self.nbins, np.inf, np.float32)
         if ob.any():
@@ -164,7 +177,47 @@ class OakScan(Node):
             'gorulen_derece': int(seen.sum()),
             'zemin_orani': round(float(gnd.mean()), 3) if gnd.size else 0.0,
             'zemin_medyan_z': round(float(np.median(zz[gnd])), 3) if gnd.any() else None,
+            'zemin_egim_deg': round(math.degrees(math.atan(self.plane[1])), 1),
+            'zemin_yanal_deg': round(math.degrees(math.atan(self.plane[2])), 1),
+            'zemin_bulundu': self.plane_ok,
         }
+
+    def fit_ground(self, x, y, z):
+        """RANSAC zemin duzlemi; kabul edilmezse varsayilana (duz, ground_z) yavasca doner."""
+        nominal = np.array([self.ground_z, 0.0, 0.0])
+        cand = (x > self.g_xmin) & (x < self.g_xmax) & (np.abs(y) < 2.5) & \
+               (np.abs(z - self.ground_z) < self.g_anchor_tol + self.g_slope * x)
+        idx = np.flatnonzero(cand)
+        best = None
+        if idx.size >= 300:
+            if idx.size > 3000:
+                idx = self.rng.choice(idx, 3000, replace=False)
+            X, Y, Z = x[idx], y[idx], z[idx]
+            A = np.stack([np.ones_like(X), X, Y], 1).astype(np.float64)
+            tri = self.rng.integers(0, idx.size, size=(48, 3))
+            M, v = A[tri], Z[tri].astype(np.float64)
+            det = np.abs(np.linalg.det(M))
+            ok = det > 1e-3
+            if ok.any():
+                sol = np.linalg.solve(M[ok], v[ok][..., None])[..., 0]       # (k, 3)
+                anchor = sol[:, 0] + sol[:, 1] * self.g_anchor_x
+                sane = (np.abs(sol[:, 1]) < self.g_slope) & (np.abs(sol[:, 2]) < self.g_slope) & \
+                       (np.abs(anchor - self.ground_z) < self.g_anchor_tol)
+                if sane.any():
+                    sol = sol[sane]
+                    inl = np.abs(A @ sol.T - Z[:, None]) < 0.04             # (n, k)
+                    k = int(inl.sum(0).argmax())
+                    m = inl[:, k]
+                    if m.sum() >= max(200, 0.25 * idx.size):
+                        ref, *_ = np.linalg.lstsq(A[m], Z[m].astype(np.float64), rcond=None)
+                        if abs(ref[1]) < self.g_slope and abs(ref[2]) < self.g_slope and \
+                                abs(ref[0] + ref[1] * self.g_anchor_x - self.ground_z) < self.g_anchor_tol:
+                            best = ref
+        self.plane_ok = best is not None
+        if best is not None:
+            self.plane = 0.7 * self.plane + 0.3 * best
+        else:
+            self.plane = 0.9 * self.plane + 0.1 * nominal
 
     def yaw_now(self, stamp):
         try:
