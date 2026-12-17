@@ -795,8 +795,9 @@ class WebBridgeNode(Node):
     # --- Varis yonu serbest (MK-mini, 2026-12-17) ---
     # Humble'daki Smac Hybrid hedef yonune gore plan cikarir; yonsuz hedef secenegi (goal_heading_mode)
     # yalniz yeni Nav2 surumlerinde var. Varista yon zaten kontrol edilmiyor (yaw_goal_tolerance 3.14).
-    # Burada: dogal yonle (gidis dogrultusu) cikan plan geri/yon degisimi iceriyorsa 8 yon denenir ve
-    # bu ayak + bir sonraki ayak toplam maliyeti en dusuk olan secilir. Arac hareket etmez, yalniz plan.
+    # Burada her nokta icin dogal yon (gidis dogrultusu) + 7 yon daha denenir; bu ayak + bir sonraki
+    # ayak toplam maliyeti en dusuk olan secilir (geri gitme/dolambac cezali). Arac hareket etmez,
+    # yalniz plan hesaplanir (gorev gonderilirken birkac saniye).
     REVERSE_WEIGHT = 15.0   # nav2_params GridBased.reverse_penalty ile ayni
 
     async def _plan_cost(self, start, goal):
@@ -841,9 +842,9 @@ class WebBridgeNode(Node):
             x, y = nat.pose.position.x, nat.pose.position.y
             nat_yaw = quat_to_yaw(nat.pose.orientation)
             nxt = poses[i + 1] if i + 1 < len(poses) else None
-            cost, bad = await self._plan_cost(prev, nat)
+            cost, _ = await self._plan_cost(prev, nat)
             best_pose = nat
-            if bad:
+            if True:   # 2026-12-17: dolambac da (geri gitmesiz) olabildigi icin her zaman ara
                 best = cost + (await self._plan_cost(nat, nxt))[0] if nxt is not None else cost
                 for k in range(1, 8):
                     cand = self._make_pose(x, y, nat_yaw + k * math.pi / 4.0)
