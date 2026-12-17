@@ -115,8 +115,8 @@ planner_server:
       analytic_expansion_ratio: 3.5
       analytic_expansion_max_length: 3.0
       minimum_turning_radius: 1.6          # kilavuz (arka aks icin geometrik sinir ~1.18 m, pay birakildi)
-      reverse_penalty: 3.0                 # geri gitmek ileriye gore 3 kat pahali: mumkunse ileri
-      change_penalty: 0.2                  # ileri<->geri gecis cezasi
+      reverse_penalty: 15.0                # geri 15 kat pahali: arkadaki hedefe ileri-geri yerine genis ileri dongu (2026-12-17)
+      change_penalty: 0.2                  # donus yonu (sag<->sol) degisim cezasi
       non_straight_penalty: 1.2
       cost_penalty: 2.0
       retrospective_penalty: 0.015

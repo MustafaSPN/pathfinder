@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from geographic_msgs.msg import GeoPoint
 from geometry_msgs.msg import PoseStamped, Twist
-from nav2_msgs.action import FollowPath, NavigateThroughPoses
+from nav2_msgs.action import ComputePathToPose, FollowPath, NavigateThroughPoses
 from nav_msgs.msg import Odometry
 from nav_msgs.msg import Path as NavPath
 from rclpy.action import ActionClient
@@ -93,6 +93,12 @@ def root():
     return FileResponse(str(FRONTEND_DIR / "index.html"), headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/harita")
+def harita():
+    # eski (main dali) Leaflet gorev konsolu; ana arayuzde "Harita" sekmesinde gosterilir
+    return FileResponse(str(FRONTEND_DIR / "harita.html"), headers={"Cache-Control": "no-cache"})
+
+
 def quat_to_heading(x, y, z, w):
     yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
     return (90.0 - math.degrees(yaw)) % 360.0
@@ -132,6 +138,7 @@ class WebBridgeNode(Node):
         self.follower_pub = self.create_publisher(String, '/person_follower/command', 10)
         self._nav_client = ActionClient(self, NavigateThroughPoses, 'navigate_through_poses')
         self._follow_client = ActionClient(self, FollowPath, 'follow_path')
+        self._plan_client = ActionClient(self, ComputePathToPose, 'compute_path_to_pose')
 
         self._lat: Optional[float] = None
         self._lon: Optional[float] = None
@@ -785,6 +792,74 @@ class WebBridgeNode(Node):
                                           math.atan2(last['y'] - prev['y'], last['x'] - prev['x'])))
         return path
 
+    # --- Varis yonu serbest (MK-mini, 2026-12-17) ---
+    # Humble'daki Smac Hybrid hedef yonune gore plan cikarir; yonsuz hedef secenegi (goal_heading_mode)
+    # yalniz yeni Nav2 surumlerinde var. Varista yon zaten kontrol edilmiyor (yaw_goal_tolerance 3.14).
+    # Burada: dogal yonle (gidis dogrultusu) cikan plan geri/yon degisimi iceriyorsa 8 yon denenir ve
+    # bu ayak + bir sonraki ayak toplam maliyeti en dusuk olan secilir. Arac hareket etmez, yalniz plan.
+    REVERSE_WEIGHT = 15.0   # nav2_params GridBased.reverse_penalty ile ayni
+
+    async def _plan_cost(self, start, goal):
+        g = ComputePathToPose.Goal()
+        g.planner_id = 'GridBased'
+        g.goal = goal
+        g.use_start = start is not None
+        if start is not None:
+            g.start = start
+        try:
+            gh = await asyncio.wait_for(wait_future(self._plan_client.send_goal_async(g)), 3.0)
+            if not gh.accepted:
+                return float('inf'), True
+            res = await asyncio.wait_for(wait_future(gh.get_result_async()), 4.0)
+        except asyncio.TimeoutError:
+            return float('inf'), True
+        P = [(p.pose.position.x, p.pose.position.y, quat_to_yaw(p.pose.orientation)) for p in res.result.path.poses]
+        if len(P) < 2:
+            return float('inf'), True
+        length = rev = 0.0
+        cusps, last = 0, None
+        for a, b in zip(P, P[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            d = math.hypot(dx, dy)
+            if d < 1e-6:
+                continue
+            back = dx * math.cos(a[2]) + dy * math.sin(a[2]) < 0.0
+            length += d
+            if back:
+                rev += d
+            if last is not None and back != last:
+                cusps += 1
+            last = back
+        return length + (self.REVERSE_WEIGHT - 1.0) * rev + 3.0 * cusps, (rev > 0.05 or cusps > 0)
+
+    async def _free_heading_poses(self, poses):
+        """poses: dogal yonlu hedefler. Ilk ayak aracin su anki konumundan planlanir."""
+        if not poses or not self._plan_client.wait_for_server(timeout_sec=1.0):
+            return poses
+        out, prev = [], None
+        for i, nat in enumerate(poses):
+            x, y = nat.pose.position.x, nat.pose.position.y
+            nat_yaw = quat_to_yaw(nat.pose.orientation)
+            nxt = poses[i + 1] if i + 1 < len(poses) else None
+            cost, bad = await self._plan_cost(prev, nat)
+            best_pose = nat
+            if bad:
+                best = cost + (await self._plan_cost(nat, nxt))[0] if nxt is not None else cost
+                for k in range(1, 8):
+                    cand = self._make_pose(x, y, nat_yaw + k * math.pi / 4.0)
+                    c = (await self._plan_cost(prev, cand))[0]
+                    if nxt is not None and c < float('inf'):
+                        c += (await self._plan_cost(cand, nxt))[0]
+                    if c < best:
+                        best, best_pose = c, cand
+                if best_pose is not nat:
+                    self.get_logger().info(
+                        f"nokta {i + 1}: varis yonu {math.degrees(nat_yaw):.0f} -> "
+                        f"{math.degrees(quat_to_yaw(best_pose.pose.orientation)):.0f} deg (daha az manevra)")
+            out.append(best_pose)
+            prev = best_pose
+        return out
+
     def _send_planner_goal(self, poses):
         if not self._nav_client.wait_for_server(timeout_sec=2.0):
             raise RuntimeError("Nav2 (/navigate_through_poses) hazır değil")
@@ -825,7 +900,8 @@ class WebBridgeNode(Node):
         self._event("mission", {"relative_goal": [forward, left], "mode": mode})
         self.get_logger().info(f"relative goal {forward} m forward, {left} m left -> ({tx:.2f}, {ty:.2f}), {mode}")
         if self.use_planner_mission:
-            future = self._send_planner_goal([self._make_pose(tx, ty, math.atan2(ty - y, tx - x))])
+            poses = await self._free_heading_poses([self._make_pose(tx, ty, math.atan2(ty - y, tx - x))])
+            future = self._send_planner_goal(poses)
         else:
             future = self._send_straight_goal([{'x': x, 'y': y}, {'x': tx, 'y': ty}])
         await self._await_acceptance(future)
@@ -845,7 +921,7 @@ class WebBridgeNode(Node):
         poses = self._build_wp_poses(points)
         self.publish_markers(poses)
         if self.use_planner_mission:
-            future = self._send_planner_goal(poses)
+            future = self._send_planner_goal(await self._free_heading_poses(poses))
         else:
             if self._lat and self._lon:
                 rx, ry = await self.to_map(self._lat, self._lon)

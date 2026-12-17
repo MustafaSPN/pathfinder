@@ -93,7 +93,7 @@
   .readout { right: 12px; bottom: 12px; padding: 5px 9px; font-size: 11px; color: var(--mut); }
 
   .panel { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
-  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); flex: none; }
+  .tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); flex: none; }
   .tabs button { border: 0; border-radius: 0; background: transparent; padding: 13px 4px; color: var(--dim); font-weight: 600;
                  border-bottom: 2px solid transparent; }
   .tabs button.on { color: var(--ink); border-bottom-color: var(--acc); }
@@ -247,6 +247,8 @@
 <div class="layout">
   <section class="mapwrap" id="mapWrap">
     <canvas id="mapCanvas"></canvas>
+    <!-- Harita sekmesi: saha haritasi yerine eski Leaflet gorev konsolu (/harita), 2026-12-17 -->
+    <iframe id="haritaFrame" title="Harita" hidden style="position:absolute;inset:0;width:100%;height:100%;border:0;z-index:50;background:#0b1220"></iframe>
     <div class="float legend">
       <div class="t" id="mapName">Saha haritası</div>
       <div class="s" id="mapState">yükleniyor…</div>
@@ -282,6 +284,7 @@
       <button data-tab="drive">Sürüş</button>
       <button data-tab="camera">Kamera</button>
       <button data-tab="system">Sistem</button>
+      <button data-tab="harita">Harita</button>
     </nav>
 
     <div class="pane on" id="pane-mission">
@@ -385,6 +388,13 @@
       </div>
     </div>
 
+    <!-- Harita: eski (main dali) Leaflet gorev konsolu, ayri sayfa /harita (2026-12-17) -->
+    <div class="pane" id="pane-harita">
+      <div class="sec">
+        <p class="hint" style="margin:0 0 8px">Soldaki harita eski görev konsolu (main dalı): haritaya dokunarak nokta ekle, <b>Send Mission</b> ile gönder. Görevler planlayıcıyla (Nav2) gider.</p>
+        <a href="/harita" target="_blank" class="hint">Tam ekran aç ↗</a>
+      </div>
+    </div>
     <div class="pane" id="pane-camera">
       <div class="row" style="margin-bottom:10px">
         <div class="seg grow" id="camSeg"><button data-cam="rgb" class="on">Renkli</button><button data-cam="depth">Derinlik</button><button data-cam="road">Yol algısı</button></div>
@@ -466,6 +476,8 @@ $("tabs").addEventListener("click", (e) => {
   if (state.tab !== "drive") joyRelease();
   updateCameraStream();
   if (state.tab === "system") drawRadar();
+  if (state.tab === "harita" && !$("haritaFrame").getAttribute("src")) $("haritaFrame").setAttribute("src", "/harita");
+  $("haritaFrame").hidden = state.tab !== "harita";
 });
 
 const canvas = $("mapCanvas"), ctx = canvas.getContext("2d");
