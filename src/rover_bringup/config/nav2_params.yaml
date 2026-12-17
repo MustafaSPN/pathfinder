@@ -66,11 +66,11 @@ controller_server:
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
-      desired_linear_vel: 0.35          # ilk deneme siniri (azami 2.7)
+      desired_linear_vel: 1.5           # 2026-12-17 kullanici karari: azami 1.5 m/s (arac azami 2.7)
       # Ackermann: egrilik = 2*y/L^2. Lookahead >= ~1.2 m olunca istenen donus yaricapi
       # direksiyon sinirinin (27 derece, R ~1.18 m) altina pek dusmez.
       use_velocity_scaled_lookahead_dist: true
-      lookahead_time: 2.5
+      lookahead_time: 2.0                # 1.5 m/s -> 3.0 m (max_lookahead_dist)
       min_lookahead_dist: 1.2
       max_lookahead_dist: 3.0
       transform_tolerance: 1.0
@@ -85,15 +85,15 @@ controller_server:
 
       # Viraj ve hedefe yaklasma: dar virajda yavasla (R < 2.5 m)
       use_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_radius: 2.5
-      regulated_linear_scaling_min_speed: 0.15
+      regulated_linear_scaling_min_radius: 4.0   # R < 4 m'de yavaslar (R 1.6 -> ~0.6 m/s); hizli sert donuste kayma goruldu
+      regulated_linear_scaling_min_speed: 0.25
       use_cost_regulated_linear_velocity_scaling: false
       min_approach_linear_velocity: 0.1   # MK-mini cok dusuk hizda kalkamayabilir
-      approach_velocity_scaling_dist: 0.8
+      approach_velocity_scaling_dist: 1.5
 
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 1.5
-      max_angular_accel: 1.0
+      max_angular_accel: 1.5
 
 planner_server:
   ros__parameters:
@@ -224,11 +224,11 @@ velocity_smoother:
     odom_duration: 0.2
 
     # wz siniri: 0.35 m/s / 1.18 m (27 derece) ~ 0.3 rad/s
-    max_velocity: [0.35, 0.0, 0.35]
-    min_velocity: [-0.2, 0.0, -0.35]   # geri en fazla 0.2 m/s
+    max_velocity: [1.5, 0.0, 1.0]      # 1.5 m/s / R 1.6 m = 0.94 rad/s
+    min_velocity: [-0.5, 0.0, -1.0]    # geri en fazla 0.5 m/s
 
-    max_accel: [0.5, 0.0, 1.0]
-    max_decel: [-1.0, 0.0, -1.0]
+    max_accel: [0.6, 0.0, 1.5]
+    max_decel: [-1.0, 0.0, -1.5]       # 1.5 m/s'den durma ~1.1 m
 
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 1.0
