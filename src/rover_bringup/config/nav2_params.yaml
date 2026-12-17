@@ -206,7 +206,7 @@ planner_server:
       analytic_expansion_ratio: 3.5
       analytic_expansion_max_length: 3.0
       minimum_turning_radius: 1.6          # kilavuz (arka aks icin geometrik sinir ~1.18 m, pay birakildi)
-      reverse_penalty: 5.0                 # 15'te dar alanda geri manevra planlanmiyordu; engel katmaniyla 5 (2026-12-17)
+      reverse_penalty: 2.0                 # 5'te geri manevra yerine buyuk ileri donguler (25-33 m yol), RPP ile 2 (2026-12-18)
       change_penalty: 0.2                  # donus yonu (sag<->sol) degisim cezasi
       non_straight_penalty: 1.2
       cost_penalty: 3.0                    # 2'de planlar duvar dibinden geciyordu (2026-12-17)
