@@ -74,7 +74,7 @@ controller_server:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 20                 # 20 x 0.1 = 2.0 s ufuk (1.5 m/s -> 3 m)
       model_dt: 0.1                  # = 1 / controller_frequency
-      batch_size: 800
+      batch_size: 600                # 800'de gorevde load 4.2, dongu ritmi kaciyordu (2026-12-17)
       iteration_count: 1
       vx_std: 0.3                    # hiz aramasi genis: duz yolda vx_max'a ciksin
       vy_std: 0.0
