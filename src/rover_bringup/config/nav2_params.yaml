@@ -258,7 +258,7 @@ global_costmap:
           raytrace_max_range: 6.0     # bos gorulen alani 6 m'ye kadar temizle
           # Kamera kor bolgesi: lens on direkte (x 0.64, yerden 0.40 m), egim yok. Alcak engel
           # x ~1.3 m'den yakinda goruntuden cikar -> orada temizleme yapma, hatirlansin.
-          raytrace_min_range: 1.3
+          raytrace_min_range: 0.8     # 1.3'te kor bolgedeki gurultu engeli silinmiyor, 'Starting point in lethal space' (2026-12-18)
           min_obstacle_height: -10.0  # yukseklik suzmesi oak_scan'de (zeminden 0.12..1.2 m)
           max_obstacle_height: 10.0
           expected_update_rate: 1.0   # 1 s tarama gelmezse costmap "guncel degil" uyarisi
@@ -302,7 +302,7 @@ local_costmap:
           obstacle_max_range: 5.0
           obstacle_min_range: 0.0
           raytrace_max_range: 6.0
-          raytrace_min_range: 1.3     # kor bolge, bkz. global_costmap
+          raytrace_min_range: 0.8     # kor bolge, bkz. global_costmap
           min_obstacle_height: -10.0
           max_obstacle_height: 10.0
           expected_update_rate: 1.0
@@ -364,8 +364,8 @@ velocity_smoother:
 # ==========================
 # COLLISION MONITOR (2026-12-17): MPPI'den bagimsiz son guvenlik katmani, yalniz /oak/scan (onde ~70 derece).
 # Humble'da "stop" poligonu yonden bagimsiz (geri komutu da keserdi) -> yon duyarli "approach" kullanilir:
-# govde (8 cm pay + onde 30 cm uzatma) mevcut komutla 1 s icinde engele degecekse hiz kisilir. Geri serbest
-# (arkada sensor yok). Onde 1 m: hiz yariya.
+# govde (+5 cm) mevcut komutla 1 s icinde engele degecekse hiz kisilir; engel govdeye zaten degiyorsa
+# her yon kesilir. Onde 1 m: hiz yariya.
 # ==========================
 collision_monitor:
   ros__parameters:
@@ -382,8 +382,10 @@ collision_monitor:
     FootprintApproach:
       type: "polygon"
       action_type: "approach"
-      # govde x -0.17..0.77, y +-0.32; + 8 cm pay; onde +30 cm -> tampon duvara ~35 cm'den fazla yaklasmaz
-      points: [1.15, 0.40, 1.15, -0.40, -0.25, -0.40, -0.25, 0.40]
+      # govde x -0.17..0.77, y +-0.32 + 5 cm. Nokta poligonun ICINDEYSE carpisma suresi 0 sayilir ve
+      # geri dahil her komut kesilir; 30 cm uzatilmis poligon duvar dibinde araci kilitliyordu (2026-12-18).
+      # On mesafe payi: time_before_collision (1 s ileri benzetim) + PolygonSlow + MPPI CostCritic.
+      points: [0.82, 0.37, 0.82, -0.37, -0.22, -0.37, -0.22, 0.37]
       time_before_collision: 1.0
       simulation_time_step: 0.1
       max_points: 3

@@ -38,6 +38,11 @@ class SteerGate(Node):
         # Bekleme siniri (2026-12-17): duran aracta direksiyon yavas (kalkista 3.7-16 s beklendi).
         # Tekerler bu sureden fazla yetismezse komut aynen gecer (0 = sinirsiz).
         self.max_gate = p('max_gate_s', 1.0).value
+        # Buyuk aci farkinda (>= big_err_deg) sinir uzar: 1 s'de gecince tekerler yanlis acidayken
+        # kalkip yanlis yay ciziliyordu (dis test: hedef -13.4, gercek -4.0 deg, 3.1 s; 2026-12-18)
+        self.max_gate_big = p('max_gate_big_s', 3.0).value
+        self.big_err = p('big_err_deg', 15.0).value
+        self.gate_limit = self.max_gate
         # Yon degisimi gecikmesi (2026-12-17): denetleyici (RPP/MPPI) dar yerde ileri<->geri arasinda
         # 0.1-0.5 s'de bir gidip gelebiliyor. Ters yon istegi switch_hold_s boyunca surmedikce
         # arac durur (tekerler yeni yone hazirlanir) ama vites degismez. Durgunluk idle_reset_s'yi
@@ -87,6 +92,7 @@ class SteerGate(Node):
                     out = Twist()
                     out.angular.z = math.tan(math.radians(target)) * self.min_v / self.L
                     self.pub.publish(out)
+                    self.gated_since = None    # yeni yonde bekleme sayaci bastan baslar
                     return
                 self.get_logger().info(f'yon degisimi kabul: {"geri" if s < 0 else "ileri"} '
                                        f'({now - self.flip_since:.1f} s surdu)')
@@ -94,6 +100,9 @@ class SteerGate(Node):
         fresh = self.meas is not None and now - self.meas_t < self.fb_timeout
         if not self.enabled or not fresh or abs(v) < 1e-3:
             self.pub.publish(msg)
+            # duran aracta sayac sifirlanir; yoksa sonraki kalkista sinir aninda asilmis sayilip
+            # kilit hic beklemeden gecirirdi (2026-12-18)
+            self.gated_since = None
             return
         target = self._target_deg(v, wz)
         err = abs(target - self.meas)
@@ -104,7 +113,7 @@ class SteerGate(Node):
         else:
             scale = (self.err_stop - err) / (self.err_stop - self.err_full)
         if scale < 1.0 and self.max_gate > 0 and self.gated_since is not None \
-                and time.monotonic() - self.gated_since > self.max_gate:
+                and time.monotonic() - self.gated_since > self.gate_limit:
             self.pub.publish(msg)          # bekleme siniri asildi: komut aynen gecer
             return
         if scale >= 1.0:
@@ -115,7 +124,9 @@ class SteerGate(Node):
             return
         if self.gated_since is None and scale == 0.0:
             self.gated_since = time.monotonic()
-            self.get_logger().info(f'tekerler bekleniyor: hedef {target:+.1f}, gercek {self.meas:+.1f} deg')
+            self.gate_limit = self.max_gate_big if err >= self.big_err else self.max_gate
+            self.get_logger().info(f'tekerler bekleniyor: hedef {target:+.1f}, gercek {self.meas:+.1f} deg '
+                                   f'(sinir {self.gate_limit:.0f} s)')
         sign = -1.0 if v < 0 else 1.0
         nv = sign * max(abs(v) * scale, 0.002)
         vv = nv if abs(nv) >= self.min_v else sign * self.min_v
