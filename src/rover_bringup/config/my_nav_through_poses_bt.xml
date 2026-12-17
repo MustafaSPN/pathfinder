@@ -5,16 +5,27 @@
 -->
 <!-- 2026-12-17: kamera dar acili (~70 derece): costmap tamamen silinirse aracin yanindaki (gorus disi)
      engeller unutulur. Temizleme yalniz aracin 3 m disinda (ClearCostmapExceptRegion). -->
+<!-- 2026-12-18: plan yalniz yol gecersizlesince (engel) ya da hedef degisince yeniden hesaplanir
+     (Nav2 navigate_w_replanning_only_if_path_becomes_invalid). Her saniye yeniden planlamada Smac dar
+     manevrada ileri/geri cozumu degistiriyor, MPPI 166 kez yon degistirmek istedi. -->
 <root main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="1.0">
           <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
-            <ReactiveSequence>
-              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
-              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
-            </ReactiveSequence>
+            <Fallback>
+              <ReactiveSequence>
+                <Inverter>
+                  <GlobalUpdatedGoal/>
+                </Inverter>
+                <IsPathValid path="{path}"/>
+              </ReactiveSequence>
+              <ReactiveSequence>
+                <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
+                <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              </ReactiveSequence>
+            </Fallback>
             <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
           </RecoveryNode>
         </RateController>
