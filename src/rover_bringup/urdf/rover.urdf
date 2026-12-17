@@ -8,8 +8,8 @@
   ESP32 odometrisi (odom_esp) bu noktayi verir; Ackermann donme merkezi de burasidir.
   base_footprint = base_link'in tam altinda, zeminde.
 
-  VARSAYIM: arka cikinti (arka aksin arkasinda kalan govde) 0.15 m kabul edildi (kilavuzda yok,
-  govde akslara gore ortali varsayildi). Olculunce CHASSIS_REAR ile footprint'leri birlikte duzeltin.
+  Govde akslara gore ortali (resmi Yuhesen agi dogruluyor: -0.424 / +0.416, aks ortasina gore).
+  Kilavuzdaki 900 mm boy (ag 0.84 m; fark buyuk ihtimalle tamponlar) kullanilir -> arka cikinti 0.15 m.
     govde x araligi: -0.15 .. +0.75, y: -0.30 .. +0.30
 -->
 <robot name="mkmini">
@@ -19,12 +19,22 @@
   <material name="red"><color rgba="1 0 0 1"/></material>
 
   <link name="base_link">
+    <!-- Gorsel: Yuhesen'in resmi MK-mini agi (YHS-ROBOT-Description, MK-mini-description-ros2).
+         Ag git'e girmez, indirmek icin: tools/mkmini_mesh_indir.sh (yoksa RViz'de govde gorunmez).
+         Resmi modelde base_link akslarin ortasi ve zeminde; bizim base_link arka aks ortasi, 0.12 m yukarida:
+         resmi xyz (0.42, 0.31, 0) + (0.30, 0, -0.12) = (0.72, 0.31, -0.12), rpy ayni.
+         Ag sinirlari bu cercevede: x -0.124..0.716 (0.84 m, tamponlar yok), y +-0.30, z -0.12..0.19 -->
     <visual>
-      <!-- govde merkezi: x = (0.75 - 0.15) / 2 = 0.30; alt yuzey yerden 0.093 -> z = 0.093 + 0.155 - 0.12 -->
+      <origin xyz="0.72 0.31 -0.12" rpy="1.57 0 -1.57"/>
+      <geometry><mesh filename="package://rover_bringup/meshes/MK-mini.STL"/></geometry>
+      <material name="gray"><color rgba="0.8 0.8 0.8 1"/></material>
+    </visual>
+    <!-- Carpisma kutusu: kilavuz olculeri (900 x 600 x 310; agdan 6 cm uzun, buyuk ihtimalle tamponlar), akslara gore ortali.
+         govde merkezi x = 0.30; alt yuzey yerden 0.093 -> z = 0.093 + 0.155 - 0.12 = 0.128 -->
+    <collision>
       <origin xyz="0.30 0 0.128" rpy="0 0 0"/>
       <geometry><box size="0.9 0.6 0.31"/></geometry>
-      <material name="blue"/>
-    </visual>
+    </collision>
   </link>
 
   <link name="base_footprint"/>

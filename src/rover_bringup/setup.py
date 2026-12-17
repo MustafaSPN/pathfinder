@@ -17,6 +17,8 @@ setup(
         (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml') + glob('config/*.xml')),
         (os.path.join('share', package_name, 'urdf'), glob('urdf/*.urdf')),
+        # MK-mini resmi gorsel agi (git'e girmez): tools/mkmini_mesh_indir.sh
+        (os.path.join('share', package_name, 'meshes'), glob('meshes/*.STL')),
         (os.path.join('share', package_name, 'models'), glob('models/*.onnx')),
         # -------------------------
     ],

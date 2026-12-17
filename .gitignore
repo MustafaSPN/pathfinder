@@ -11,3 +11,6 @@ ntrip_secrets.yaml
 
 # saha kayitlari ve loglar (Pi'de)
 kayitlar/
+
+# MK-mini resmi gorsel agi: lisansi belirsiz, tools/mkmini_mesh_indir.sh ile indirilir
+src/rover_bringup/meshes/
