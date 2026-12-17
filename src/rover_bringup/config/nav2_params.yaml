@@ -71,7 +71,10 @@ controller_server:
     # ileri<->geri salinim yapiyordu (kayit: 110 s gorevin ~60 s'si). MPPI yonu maliyetle secer,
     # Ackermann (min_turning_r) ve geri gitmeyi (vx_min) destekler; planda gercek cusp varsa geri gider.
     # RPP'ye donmek icin: asagidaki blogu FollowPathMPPI, FollowPathRPP blogunu FollowPath yapin.
-    FollowPath:
+    # 2026-12-18: MPPI dar yerde cok noktali donuste karar veremiyor (78 s'de 216 ileri/geri, yon 10 deg degisti).
+    # Plan artik sabit ve steer_gate yon degisimini suzdugu icin RPP yeniden deneniyor. MPPI'ye donmek icin:
+    # bu blogu FollowPath, asagidaki RPP blogunu FollowPathRPP yapin.
+    FollowPathMPPI:
       plugin: "nav2_mppi_controller::MPPIController"
       time_steps: 20                 # 20 x 0.1 = 2.0 s ufuk (1.5 m/s -> 3 m)
       model_dt: 0.1                  # = 1 / controller_frequency
@@ -151,7 +154,7 @@ controller_server:
         threshold_to_consider: 0.5
 
     # Eski denetleyici (yuklenmiyor, geri donus icin saklandi)
-    FollowPathRPP:
+    FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
       desired_linear_vel: 1.5           # 2026-12-17 kullanici karari: azami 1.5 m/s (arac azami 2.7)
