@@ -44,14 +44,37 @@
     <origin xyz="0 0 -0.12" rpy="0 0 0"/>
   </joint>
 
-  <!-- GECICI: GNSS anten konumu henuz olculmedi (kullanici verecek). Govde ortasi, ust yuzey ustu varsayildi. -->
+  <!-- Sensor direkleri (3B baski, 2026-12-17). Olculer kullanicidan, REP-103, hepsi y = 0:
+         Z0 = govde ust yuzeyi = base_link + 0.19 (yerden 0.31, resmi ag ve kilavuz)
+         govde on kenari x = 0.716, arka kenari x = -0.124 (resmi agin govde sinirlari)
+       on GNSS: on kenardan 105 mm iceride, Z0 + 155  -> (0.611, 0, 0.345)
+       arka GNSS: arka kenardan 75 mm iceride, Z0 + 155 -> (-0.049, 0, 0.345); anten arasi 0.660 m
+       kamera (OAK-D Pro, depthai 'oak' cercevesi): on kenardan 71.55 mm iceride, Z0 + 92 -> (0.6445, 0, 0.282)
+         kamera TF'ini depthai surucusu yayinlar (oak.launch.py cam_pos_*), burada link yok. -->
+  <link name="gnss_front_antenna_link"/>
+  <joint name="gnss_front_antenna_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="gnss_front_antenna_link"/>
+    <origin xyz="0.611 0 0.345" rpy="0 0 0"/>
+  </joint>
+
+  <link name="gnss_rear_antenna_link"/>
+  <joint name="gnss_rear_antenna_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="gnss_rear_antenna_link"/>
+    <origin xyz="-0.049 0 0.345" rpy="0 0 0"/>
+  </joint>
+
+  <!-- gps_link = KONUM anteni (alicinin ANT1 / ana anten girisi): /fix ve /gps/imu bu cercevede.
+       DOGRULANACAK: hangi anten ANT1'e takili? Su an ON anten varsayildi (eski aracta da gps_link ondeydi).
+       Arka anten ana ise origin'i (-0.049 0 0.345) yapin. -->
   <link name="gps_link">
-    <visual><geometry><box size="0.05 0.05 0.02"/></geometry><material name="black"/></visual>
+    <visual><geometry><cylinder radius="0.045" length="0.02"/></geometry><material name="black"/></visual>
   </link>
   <joint name="gps_joint" type="fixed">
     <parent link="base_link"/>
     <child link="gps_link"/>
-    <origin xyz="0.30 0 0.30" rpy="0 0 0"/>
+    <origin xyz="0.611 0 0.345" rpy="0 0 0"/>
   </joint>
 
   <!-- GECICI: IMU su an takili degil (BNO055 cikarildi, ileride OAK-D IMU). Govde ortasi varsayildi. -->

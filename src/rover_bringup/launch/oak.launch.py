@@ -1,6 +1,9 @@
 """OAK-D Pro surucusu + oak_scan (engel taramasi).
 
-Kamera konumu base_link'e gore (olculer 2026-12-02):
+MK-mini (2026-12-17): base_link = arka aks ortasi, yerden 0.12 m. Kamera on direkte (3B baski):
+  govde on kenarindan 71.55 mm iceride, govde ust yuzeyinden 92 mm yukarida, y = 0, egim yok
+  -> cam_pos = (0.6445, 0, 0.282), cam_pitch = 0. Ayrintilar urdf/rover.urdf.
+Eski arac (asagidaki olculer artik gecersiz, 2026-12-02):
   rover 0.85 x 0.56 m, kamera onde, yerden ~0.60 m.
   base_link yerden ~0.131 m; lens yerden 58 cm -> cam_pos_z = 0.449. Lens kutu onunden 7 cm disarida (merkezden 0.32 ileride), 0.10 sagda (docs/rover_teknik_cizim.html).
   cam_pitch (+ = asagi bakar) zeminden olculur: 2026-12-08, 4 kayittaki 247k zemin noktasina duzlem
@@ -29,10 +32,10 @@ def generate_launch_description():
     lc = LaunchConfiguration
     args = [
         DeclareLaunchArgument('params_file', default_value=os.path.join(bringup, 'config', 'oak.yaml')),
-        DeclareLaunchArgument('cam_pos_x', default_value='0.32'),
-        DeclareLaunchArgument('cam_pos_y', default_value='-0.10'),
-        DeclareLaunchArgument('cam_pos_z', default_value='0.449'),
-        DeclareLaunchArgument('cam_pitch', default_value='0.108'),
+        DeclareLaunchArgument('cam_pos_x', default_value='0.6445'),
+        DeclareLaunchArgument('cam_pos_y', default_value='0.0'),
+        DeclareLaunchArgument('cam_pos_z', default_value='0.282'),
+        DeclareLaunchArgument('cam_pitch', default_value='0.0'),
         DeclareLaunchArgument('scan', default_value='true'),   # oak_scan engel taramasi (+ algi kaybi durdurmasi)
         DeclareLaunchArgument('road_perception', default_value='true'),
         DeclareLaunchArgument('road_nav2', default_value='false'),
@@ -56,11 +59,11 @@ def generate_launch_description():
             condition=IfCondition(lc('scan')),
             output='screen',
             parameters=[{
-                'ground_z': -0.131,
+                'ground_z': -0.12,
                 # ROBOTICS preseti derinligi 320x200'e indiriyor: her piksel kullanilir
                 # (A/B 2026-12-07: p90 titreme 10.4 -> 7.9 cm)
                 'pixel_step': 1,
-                'body_box': [-0.45, 0.45, -0.30, 0.30],
+                'body_box': [-0.15, 0.75, -0.30, 0.30],   # MK-mini govdesi (base_link arka aks)
             }]),
         Node(
             package='rover_bringup',
@@ -69,7 +72,7 @@ def generate_launch_description():
             output='screen',
             condition=IfCondition(lc('road_perception')),
             additional_env=model_env,
-            parameters=[{'ground_z': -0.131, 'rate_hz': 5.0, 'range_max': 4.0, 'threads': 2,
+            parameters=[{'ground_z': -0.12, 'rate_hz': 5.0, 'range_max': 4.0, 'threads': 2,
                          'nav2': ParameterValue(lc('road_nav2'), value_type=bool)}]),
         Node(
             package='rover_bringup',
@@ -78,5 +81,5 @@ def generate_launch_description():
             output='screen',
             condition=IfCondition(lc('person_follower')),
             additional_env=model_env,
-            parameters=[{'ground_z': -0.131, 'follow_distance': 1.5, 'threads': 3}]),
+            parameters=[{'ground_z': -0.12, 'follow_distance': 1.5, 'threads': 3}]),
     ])
