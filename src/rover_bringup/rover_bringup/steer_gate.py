@@ -35,6 +35,9 @@ class SteerGate(Node):
         self.err_stop = p('err_stop_deg', 8.0).value         # bu farkin ustunde hiz kesilir
         self.fb_timeout = p('feedback_timeout_s', 0.5).value
         self.enabled = p('enabled', True).value
+        # Bekleme siniri (2026-12-17): duran aracta direksiyon yavas (kalkista 3.7-16 s beklendi).
+        # Tekerler bu sureden fazla yetismezse komut aynen gecer (0 = sinirsiz).
+        self.max_gate = p('max_gate_s', 1.0).value
         # Yon degisimi gecikmesi (2026-12-17): denetleyici (RPP/MPPI) dar yerde ileri<->geri arasinda
         # 0.1-0.5 s'de bir gidip gelebiliyor. Ters yon istegi switch_hold_s boyunca surmedikce
         # arac durur (tekerler yeni yone hazirlanir) ama vites degismez. Durgunluk idle_reset_s'yi
@@ -100,6 +103,10 @@ class SteerGate(Node):
             scale = 0.0
         else:
             scale = (self.err_stop - err) / (self.err_stop - self.err_full)
+        if scale < 1.0 and self.max_gate > 0 and self.gated_since is not None \
+                and time.monotonic() - self.gated_since > self.max_gate:
+            self.pub.publish(msg)          # bekleme siniri asildi: komut aynen gecer
+            return
         if scale >= 1.0:
             self.pub.publish(msg)
             if self.gated_since is not None:
