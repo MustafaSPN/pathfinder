@@ -59,7 +59,7 @@ controller_server:
       plugin: "nav2_controller::SimpleProgressChecker"
       # 0.1 m / 30 s'de cusp etrafinda gidip gelen arac ilerliyor sayiliyordu (72 s, 2026-12-18)
       required_movement_radius: 1.0
-      movement_time_allowance: 20.0
+      movement_time_allowance: 10.0   # takilinca o anki konumdan erken yeniden plan
 
     goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
@@ -127,7 +127,9 @@ controller_server:
         trajectory_point_step: 2
         threshold_to_consider: 0.5
         offset_from_furthest: 20
-        use_path_orientations: false
+        # Smac (Reeds-Shepp) yonlerine hizala: false iken arac cusp'a kose keserek 60 deg sapik geliyor,
+        # cusp toleransini saglayamayip gidip geliyordu (saha kaydi 2026-12-18)
+        use_path_orientations: true
       PathFollowCritic:
         enabled: true
         cost_power: 1
