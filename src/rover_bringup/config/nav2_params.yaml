@@ -210,7 +210,7 @@ behavior_server:
 
 # ==========================
 # VELOCITY SMOOTHER
-# controller -> cmd_vel_nav -> velocity_smoother -> /cmd_vel -> twist_mux -> /cmd_vel_out -> ESP32
+# controller -> cmd_vel_nav -> velocity_smoother -> /cmd_vel -> twist_mux -> /cmd_vel_mux -> steer_gate -> /cmd_vel_out -> ESP32
 # (kamera olmadigi icin collision_monitor yok)
 # ==========================
 velocity_smoother:

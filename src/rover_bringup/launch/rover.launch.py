@@ -81,7 +81,16 @@ def generate_launch_description():
             executable='twist_mux',
             name='twist_mux',
             output='screen',
-            parameters=[twist_mux_config]
+            parameters=[twist_mux_config],
+            # twist_mux YAML'daki output.topic'i kullanmiyor: cikis remap ile direksiyon kilidine
+            remappings=[('cmd_vel_out', '/cmd_vel_mux')]
+        ),
+        # Direksiyon kilidi: /cmd_vel_mux -> /cmd_vel_out; tekerler hedef aciya gelmeden hiz kesilir
+        Node(
+            package='rover_bringup',
+            executable='steer_gate',
+            name='steer_gate',
+            output='screen',
         ),
         Node(
             package='rover_bringup',

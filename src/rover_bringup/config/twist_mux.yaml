@@ -22,6 +22,8 @@ twist_mux:
         timeout : 1.0
         priority: 100
 
+    # Not: twist_mux bu alani kullanmiyor; cikis rover.launch.py'de remap ile /cmd_vel_mux
+    # (-> steer_gate -> /cmd_vel_out -> ESP), 2026-12-17
     output:
-      topic: /cmd_vel_out
+      topic: /cmd_vel_mux
       stamped: false

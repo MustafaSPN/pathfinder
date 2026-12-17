@@ -41,6 +41,7 @@ setup(
             'road_perception = rover_bringup.road_perception:main',
             'person_follower = rover_bringup.person_follower:main',
             'mkmini_aux = rover_bringup.mkmini_aux:main',
+            'steer_gate = rover_bringup.steer_gate:main',
         ],
     },
 )
