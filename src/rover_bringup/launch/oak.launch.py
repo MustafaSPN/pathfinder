@@ -7,6 +7,7 @@ Kamera konumu base_link'e gore (olculer 2026-12-02):
   -> +6.17 derece (0.108 rad) asagi, yanal egim -0.26 derece (ihmal). Bkz. harita/oda_20261208/harita_derinlik.py
 
 Kullanim: ros2 launch rover_bringup oak.launch.py [cam_pitch:=0.2]
+Yalniz goruntu (MK-mini, kor surus): scan:=false road_perception:=false person_follower:=false
 """
 import os
 
@@ -32,6 +33,7 @@ def generate_launch_description():
         DeclareLaunchArgument('cam_pos_y', default_value='-0.10'),
         DeclareLaunchArgument('cam_pos_z', default_value='0.449'),
         DeclareLaunchArgument('cam_pitch', default_value='0.108'),
+        DeclareLaunchArgument('scan', default_value='true'),   # oak_scan engel taramasi (+ algi kaybi durdurmasi)
         DeclareLaunchArgument('road_perception', default_value='true'),
         DeclareLaunchArgument('road_nav2', default_value='false'),
         DeclareLaunchArgument('person_follower', default_value='true'),
@@ -51,6 +53,7 @@ def generate_launch_description():
             package='rover_bringup',
             executable='oak_scan',
             name='oak_scan',
+            condition=IfCondition(lc('scan')),
             output='screen',
             parameters=[{
                 'ground_z': -0.131,

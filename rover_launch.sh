@@ -19,6 +19,8 @@ ROS_ENV_VARS="export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp && export ROS_DOMAIN_
 # OAK kamera + engel taramasi (oak.launch.py). Acmak icin: OAK=1 ./rover_launch.sh
 # (Acmadan once oak.launch.py'deki kamera konumu/ground_z/body_box yeni base_link'e gore guncellenmeli.)
 OAK="${OAK:-0}"
+# Yalniz kamera goruntusu (web panelinde RGB/derinlik), algi/engel taramasi YOK. Kapatmak icin: KAMERA=0
+KAMERA="${KAMERA:-1}"
 # Canli harita (RTAB-Map, kamera ister). Acmak icin: HARITA=1 ./rover_launch.sh
 HARITA="${HARITA:-0}"
 ROAD_PERCEPTION="${ROAD_PERCEPTION:-1}"
@@ -77,7 +79,7 @@ fi
 # Eski session varsa temizle
 tmux kill-session -t $SESSION 2>/dev/null
 
-echo "Rover Sistemleri Baslatiliyor... (MK-mini, IMU=$IMU, OAK=$OAK, HARITA=$HARITA, ROAD_PERCEPTION=$ROAD_PERCEPTION, ROAD_NAV2=$ROAD_NAV2, PERSON_FOLLOWER=$PERSON_FOLLOWER, NTRIP=$NTRIP, loglar: $LOGDIR)"
+echo "Rover Sistemleri Baslatiliyor... (MK-mini, IMU=$IMU, OAK=$OAK, KAMERA=$KAMERA, HARITA=$HARITA, ROAD_PERCEPTION=$ROAD_PERCEPTION, ROAD_NAV2=$ROAD_NAV2, PERSON_FOLLOWER=$PERSON_FOLLOWER, NTRIP=$NTRIP, loglar: $LOGDIR)"
 mkdir -p "$LOGDIR"
 
 # ---------------------------------------------------------
@@ -155,6 +157,7 @@ fi
 
 # ---------------------------------------------------------
 # 6. PENCERE: OAK kamera + oak_scan (engel taramasi, algi kaybi korumasi)
+#    OAK=1: tam algi; OAK=0 KAMERA=1: yalniz surucu (web'de goruntu, Nav2'ye girmez)
 # ---------------------------------------------------------
 if [ "$OAK" = "1" ]; then
     tmux split-window -v
@@ -166,6 +169,13 @@ if [ "$OAK" = "1" ]; then
     PF=false; [ "$PERSON_FOLLOWER" = "1" ] && PF=true
     RN=false; [ "$ROAD_NAV2" = "1" ] && RN=true
     tmux send-keys "ros2 launch rover_bringup oak.launch.py road_perception:=$RP road_nav2:=$RN person_follower:=$PF" C-m
+elif [ "$KAMERA" = "1" ]; then
+    tmux split-window -v
+    pencere_log 6_kamera
+    tmux send-keys "docker exec -it $CONTAINER bash" C-m
+    sleep $DELAY
+    tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
+    tmux send-keys "ros2 launch rover_bringup oak.launch.py scan:=false road_perception:=false person_follower:=false" C-m
 fi
 
 
