@@ -1,6 +1,6 @@
 # ==========================================
 # NAV2 PARAMS - MK-mini (Ackermann), 2026-12-16
-# Sistem: GPS + ESP32 teker odometrisi (odom_esp, 20 Hz), kamera/lidar YOK (kor surus)
+# Sistem: GPS + ESP32 teker odometrisi (odom_esp, 20 Hz) + OAK derinlik engel taramasi (/oak/scan, 2026-12-17)
 # Planner: Smac Hybrid-A* (Reeds-Shepp: ileri + geri, en kucuk donus yaricapi 1.6 m)
 # Controller: Regulated Pure Pursuit (yerinde donus yok)
 #
@@ -140,7 +140,7 @@ controller_server:
       PreferForwardCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 15.0              # 5'te dar yerde %23 geri komut ve sik yon degisimi goruldu
+        cost_weight: 6.0               # 15'te hic geri gitmiyordu; duvarli alanda geri manevra gerekli (2026-12-17). 5'te %23 geri komut goruldu
         threshold_to_consider: 0.5
 
     # Eski denetleyici (yuklenmiyor, geri donus icin saklandi)
@@ -196,7 +196,7 @@ planner_server:
       analytic_expansion_ratio: 3.5
       analytic_expansion_max_length: 3.0
       minimum_turning_radius: 1.6          # kilavuz (arka aks icin geometrik sinir ~1.18 m, pay birakildi)
-      reverse_penalty: 15.0                # geri 15 kat pahali: arkadaki hedefe ileri-geri yerine genis ileri dongu (2026-12-17)
+      reverse_penalty: 5.0                 # 15'te dar alanda geri manevra planlanmiyordu; engel katmaniyla 5 (2026-12-17)
       change_penalty: 0.2                  # donus yonu (sag<->sol) degisim cezasi
       non_straight_penalty: 1.2
       cost_penalty: 2.0
@@ -223,7 +223,7 @@ global_costmap:
       use_sim_time: false
       global_frame: map
       robot_base_frame: base_link
-      update_frequency: 1.0
+      update_frequency: 2.0      # kamera engelleri planlayiciya cabuk girsin (2026-12-17)
       publish_frequency: 1.0
       resolution: 0.2            # static_layer zaten geo_map cozunurlugunu (0.2) kullanir
       track_unknown_space: false
@@ -231,13 +231,36 @@ global_costmap:
       rolling_window: false
       always_send_full_costmap: true
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
-      # Kor surus: yalniz kayitli saha haritasi (geo_map) + sisirme. Kamera/lidar katmani yok.
-      plugins: ["static_layer", "inflation_layer"]
+      # Kayitli saha haritasi (geo_map) + OAK derinlik engelleri (oak_scan) + sisirme (2026-12-17)
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
 
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /map
         map_subscribe_transient_local: true
+
+      # OAK derinlik -> /oak/scan (oak_scan, frame base_link). inf = goruldu/bos (temizler),
+      # NaN = gorulmedi (dokunulmaz). Zemin ve govde oak_scan'de elenir.
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        footprint_clearing_enabled: true
+        observation_sources: oak
+        oak:
+          topic: /oak/scan
+          data_type: "LaserScan"
+          marking: true
+          clearing: true
+          inf_is_valid: true
+          obstacle_max_range: 5.0     # engel yazma (stereo hatasi 5 m'de ~10 cm)
+          obstacle_min_range: 0.0
+          raytrace_max_range: 6.0     # bos gorulen alani 6 m'ye kadar temizle
+          # Kamera kor bolgesi: lens on direkte (x 0.64, yerden 0.40 m), egim yok. Alcak engel
+          # x ~1.3 m'den yakinda goruntuden cikar -> orada temizleme yapma, hatirlansin.
+          raytrace_min_range: 1.3
+          min_obstacle_height: -10.0  # yukseklik suzmesi oak_scan'de (zeminden 0.12..1.2 m)
+          max_obstacle_height: 10.0
+          expected_update_rate: 1.0   # 1 s tarama gelmezse costmap "guncel degil" uyarisi
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -260,7 +283,26 @@ local_costmap:
       track_unknown_space: false
       always_send_full_costmap: true
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
-      plugins: ["inflation_layer"]   # kor surus: engel katmani yok
+      plugins: ["obstacle_layer", "inflation_layer"]
+
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        footprint_clearing_enabled: true
+        observation_sources: oak
+        oak:
+          topic: /oak/scan
+          data_type: "LaserScan"
+          marking: true
+          clearing: true
+          inf_is_valid: true
+          obstacle_max_range: 5.0
+          obstacle_min_range: 0.0
+          raytrace_max_range: 6.0
+          raytrace_min_range: 1.3     # kor bolge, bkz. global_costmap
+          min_obstacle_height: -10.0
+          max_obstacle_height: 10.0
+          expected_update_rate: 1.0
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -292,7 +334,7 @@ behavior_server:
 # ==========================
 # VELOCITY SMOOTHER
 # controller -> cmd_vel_nav -> velocity_smoother -> /cmd_vel -> twist_mux -> /cmd_vel_mux -> steer_gate -> /cmd_vel_out -> ESP32
-# (kamera olmadigi icin collision_monitor yok)
+# (collision_monitor yok: engeller costmap + MPPI CostCritic ile; kamera susarsa oak_scan /cmd_vel_algi ile durdurur)
 # ==========================
 velocity_smoother:
   ros__parameters:

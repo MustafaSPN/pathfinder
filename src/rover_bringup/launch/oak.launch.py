@@ -10,7 +10,8 @@ Eski arac (asagidaki olculer artik gecersiz, 2026-12-02):
   -> +6.17 derece (0.108 rad) asagi, yanal egim -0.26 derece (ihmal). Bkz. harita/oda_20261208/harita_derinlik.py
 
 Kullanim: ros2 launch rover_bringup oak.launch.py [cam_pitch:=0.2]
-Yalniz goruntu (MK-mini, kor surus): scan:=false road_perception:=false person_follower:=false
+Kamera + engel taramasi (rover_launch.sh varsayilani): road_perception:=false person_follower:=false
+Yalniz goruntu (kor surus): scan:=false road_perception:=false person_follower:=false
 """
 import os
 
@@ -64,6 +65,10 @@ def generate_launch_description():
                 # (A/B 2026-12-07: p90 titreme 10.4 -> 7.9 cm)
                 'pixel_step': 1,
                 'body_box': [-0.15, 0.75, -0.30, 0.30],   # MK-mini govdesi (base_link arka aks)
+                # Nav2 engel katmani (2026-12-17): 6 m'ye kadar tara (costmap 5 m'ye kadar yazar,
+                # 6 m'ye kadar temizler). 7.5 Hz = derinligin her 2. karesi (islemci payi).
+                'range_max': 6.0,
+                'rate_hz': 7.5,
             }]),
         Node(
             package='rover_bringup',

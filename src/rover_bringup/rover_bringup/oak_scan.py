@@ -58,6 +58,8 @@ class OakScan(Node):
         # Govde filtresi: base_link'te bu kutunun icindeki noktalar yok sayilir
         self.body = p('body_box', [-0.45, 0.45, -0.30, 0.30]).value  # xmin xmax ymin ymax
         self.stale_timeout = p('stale_timeout', 1.0).value
+        # Islenen tarama hizi (Hz). Derinlik 15 fps; 7.5 = her 2. kare (islemci payi, 2026-12-17)
+        self.min_period = 0.9 / max(float(p('rate_hz', 20.0).value), 0.1)
         self.nbins = int(p('bins', 720).value)
         self.hist = []  # (yaw, ranges) son taramalar
 
@@ -96,7 +98,7 @@ class OakScan(Node):
     def on_depth(self, msg):
         self.last_depth = time.monotonic()
         now = self.last_depth
-        if now - self.last_proc < 0.05:  # en fazla ~20 Hz (15 fps derinligin her karesi)
+        if now - self.last_proc < self.min_period:  # rate_hz siniri
             return
         self.last_proc = now
         if self.K is None:

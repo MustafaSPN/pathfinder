@@ -114,6 +114,92 @@ async def wait_future(future, poll=0.02):
     return future.result()
 
 
+class ObstacleMemory:
+    """Kamera engel taramasinin (/oak/scan) harita (map) cercevesinde hafizasi; web haritasinda gosterilir.
+
+    Hucre 0.2 m (global costmap ile ayni). Bir hucre en az 'confirm' taramada engel goruldukten sonra
+    gosterilir (tek seferlik gurultu cikmaz). Kamera o hucreyi bos gorurse (tarama isini hucrenin
+    otesine gidiyorsa) hucre silinir; kor bolge (base_link'ten 1.3 m) costmap'teki gibi temizlenmez.
+    Nav2 costmap'ine baglanmaz: yalniz gosterim. (2026-12-17)
+    """
+
+    def __init__(self, res=0.2, mark_max=5.0, clear_max=6.0, clear_min=1.3, confirm=2, max_cells=6000):
+        self.res, self.mark_max, self.clear_max, self.clear_min = res, mark_max, clear_max, clear_min
+        self.confirm, self.max_cells = confirm, max_cells
+        self.cells: Dict[tuple, list] = {}   # (ix, iy) -> [vurus, son_gorulme]
+        self.version = 0
+        self._shown = 0
+
+    def clear(self):
+        self.cells.clear()
+        self._shown = 0
+        self.version += 1
+
+    def update(self, scan: LaserScan, pose):
+        """scan: base_link'te LaserScan, pose: (x, y, yaw) map'te."""
+        r = np.asarray(scan.ranges, dtype=np.float32)
+        n = r.size
+        if n == 0:
+            return
+        ang = scan.angle_min + np.arange(n, dtype=np.float32) * scan.angle_increment
+        px, py, yaw = pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        now = time.time()
+        changed = False
+
+        # 1) Temizleme: hafizadaki yakin hucreler, kameranin o yonde daha uzagi bos gordugu yerdeyse sil
+        if self.cells:
+            keys = np.array(list(self.cells.keys()), dtype=np.float32)
+            wx = (keys[:, 0] + 0.5) * self.res - px
+            wy = (keys[:, 1] + 0.5) * self.res - py
+            lx, ly = c * wx + s * wy, -s * wx + c * wy          # base_link'e
+            d = np.hypot(lx, ly)
+            near = (d > self.clear_min) & (d < self.clear_max)
+            if near.any():
+                bi = ((np.arctan2(ly, lx) - scan.angle_min) / scan.angle_increment).round().astype(np.int64) % n
+                rr = r[bi]
+                rr = np.where(np.isinf(rr), self.clear_max, rr)   # inf = goruldu, bos
+                free = near & np.isfinite(rr) & (rr > d + 1.5 * self.res)
+                for k in keys[free].astype(np.int64):
+                    self.cells.pop((int(k[0]), int(k[1])), None)
+                    changed = True
+
+        # 2) Isaretleme
+        ok = np.isfinite(r) & (r <= self.mark_max)
+        if ok.any():
+            lx, ly = r[ok] * np.cos(ang[ok]), r[ok] * np.sin(ang[ok])
+            mx, my = px + c * lx - s * ly, py + s * lx + c * ly
+            ij = np.unique(np.stack([np.floor(mx / self.res), np.floor(my / self.res)], 1).astype(np.int64), axis=0)
+            for i, j in ij:
+                cell = self.cells.get((int(i), int(j)))
+                if cell is None:
+                    self.cells[(int(i), int(j))] = [1, now]
+                else:
+                    cell[0] += 1
+                    cell[1] = now
+                    if cell[0] == self.confirm:
+                        changed = True
+
+        stale = [k for k, v in self.cells.items() if v[0] < self.confirm and now - v[1] > 3.0]
+        for k in stale:                                          # dogrulanmamis tekil gurultu
+            del self.cells[k]
+        if len(self.cells) > self.max_cells:                     # en eskiler gider
+            old = sorted(self.cells.items(), key=lambda kv: kv[1][1])[:len(self.cells) - self.max_cells]
+            for k, _ in old:
+                self.cells.pop(k, None)
+            changed = True
+        shown = sum(1 for v in self.cells.values() if v[0] >= self.confirm)
+        if changed or shown != self._shown:
+            self._shown = shown
+            self.version += 1
+
+    def confirmed(self):
+        """[(x, y, son_gorulme)] map'te hucre merkezleri."""
+        h = self.res * 0.5
+        return [((i * self.res) + h, (j * self.res) + h, v[1])
+                for (i, j), v in self.cells.items() if v[0] >= self.confirm]
+
+
 class WebBridgeNode(Node):
     def __init__(self):
         super().__init__("pathfinder_web_bridge")
@@ -179,6 +265,14 @@ class WebBridgeNode(Node):
         self._oak_scan_msg = None
         self._oak_scan_ts = 0.0
         self._oak_status: Dict[str, Any] = {}
+        self._obs_pts_cache = (None, [])          # (tarama mesaji, radar noktalari)
+        # Haritada engel hafizasi (2026-12-17)
+        self._obs_mem = ObstacleMemory()
+        self._obs_ll: List[List[float]] = []      # [[lat, lon, taze(0/1)], ...]
+        self._obs_v = 0
+        self._obs_built = (-1, 0.0)               # (surum, zaman)
+        self._obs_last_scan = None
+        self._ll_affine = None                    # map xy -> lat/lon (toLL ile 3 noktadan)
 
         self._mux_inputs = [("STOP", "/cmd_vel_stop", 100, 1.0), ("JOYSTICK", "/cmd_vel_joy", 20, 0.5),
                             ("PERCEPTION_LOSS", "/cmd_vel_algi", 12, 0.5), ("NAV2", "/cmd_vel", 10, 0.5)]
@@ -200,7 +294,10 @@ class WebBridgeNode(Node):
         self._joy_active = False
 
         self.create_subscription(NavSatFix, self.gps_topic, self._on_gps, 10)
-        self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
+        # Islemci (2026-12-17): hiz /odometry/global'den de okunur (ayni teker odometrisi); ayri 20 Hz
+        # /odometry/local aboneligi yalniz odom_topic baska bir topic verilirse acilir.
+        if self.odom_topic != '/odometry/local':
+            self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
         self.create_subscription(Odometry, '/odometry/global', self._on_map_odom, 10)
         self.create_subscription(Imu, self.heading_topic, self._on_heading, 10)
         self._heading_ts = 0.0
@@ -226,10 +323,8 @@ class WebBridgeNode(Node):
         self.turn_pub = self.create_publisher(UInt8, '/mkmini/turn_signal', 10)
         self.clear_pub = self.create_publisher(Bool, '/mkmini/clearance_light', 10)
         self.create_subscription(NavPath, '/plan', self._on_plan, 10)
-        self.create_subscription(CompressedImage, '/oak/rgb/image_raw/compressed',
-                                 lambda m: self._cam_frame('rgb', m), self._cam_qos)
-        self.create_subscription(CameraInfo, '/oak/stereo/camera_info',
-                                 lambda m: setattr(self, '_oak_k', (m.k[0], m.k[4], m.k[2], m.k[5])), self._cam_qos)
+        # Islemci (2026-12-17): RGB goruntu yalniz izleyen varken alinir (set_stream), renkli Hz de yalniz o
+        # zaman sayilir. Stereo camera_info (15 Hz) kullanilmiyordu, kaldirildi. rclpy'de her geri cagirma pahali.
         self.create_subscription(LaserScan, '/oak/scan', self._on_oak_scan, self._cam_qos)
         self.create_subscription(String, '/oak/scan_durum', self._on_oak_status, 10)
         self.create_subscription(String, '/person_follower/status', self._on_follower, 10)
@@ -245,7 +340,10 @@ class WebBridgeNode(Node):
         self.create_subscription(Twist, '/cmd_vel', lambda m: setattr(self, '_cm_out', (time.time(), m.linear.x)), 10)
 
         self.create_timer(1.0, self._health_cb)
-        self.create_timer(0.05, self._joy_ramp_cb)
+        self.create_timer(0.5, self._obs_cb)
+        # Joystick rampasi yalniz elle surus varken calisir (bosta 20 Hz bos tetikleme olmasin)
+        self._joy_timer = self.create_timer(0.05, self._joy_ramp_cb)
+        self._joy_timer.cancel()
         self.create_timer(0.1, self._stopped_publisher_cb)
         self.get_logger().info(f"gps {self.gps_topic}, odom {self.odom_topic}, cmd_vel {self.cmd_vel_topic}")
 
@@ -311,6 +409,8 @@ class WebBridgeNode(Node):
         self._vyaw = float(msg.twist.twist.angular.z)
 
     def _on_map_odom(self, msg: Odometry):
+        if self.odom_topic == '/odometry/local':
+            self._on_odom(msg)
         pos = msg.pose.pose.position
         self._map_pose = (time.time(), pos.x, pos.y, quat_to_yaw(msg.pose.pose.orientation))
 
@@ -355,15 +455,86 @@ class WebBridgeNode(Node):
         m = self._oak_scan_msg
         if m is None or time.time() - self._oak_scan_ts > 1.5:
             return []
-        out = []
-        for i, r in enumerate(m.ranges):
-            if math.isfinite(r):
-                a = m.angle_min + i * m.angle_increment
-                out.append([round(r * math.cos(a), 2), round(r * math.sin(a), 2)])
+        if self._obs_pts_cache[0] is m:              # ayni tarama: tekrar hesaplama (her istemci/tik)
+            return self._obs_pts_cache[1]
+        r = np.asarray(m.ranges, dtype=np.float32)
+        a = m.angle_min + np.arange(r.size, dtype=np.float32) * m.angle_increment
+        ok = np.isfinite(r)
+        out = np.round(np.stack([r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])], 1), 2).tolist()
+        self._obs_pts_cache = (m, out)
         return out
 
+    def _xy_to_ll(self, xs, ys):
+        A = self._ll_affine
+        xs = np.asarray(xs, dtype=np.float64) - A[6]
+        ys = np.asarray(ys, dtype=np.float64) - A[7]
+        return A[0] + A[1] * xs + A[2] * ys, A[3] + A[4] * xs + A[5] * ys
+
+    async def refresh_ll_affine(self):
+        """map xy -> lat/lon yerel dogrusal donusum: toLL ile aracin konumu ve 100 m dogu/kuzeyi.
+
+        Harita cercevesi buyuk (UTM benzeri) koordinatlarda olabilir: donusum aracin etrafinda alinir,
+        arac 150 m uzaklasinca ya da 30 s'de bir yenilenir. GPS/datum yokken (toLL ~0,0) gecersiz.
+        """
+        while True:
+            try:
+                pose = self._fresh_map_pose()
+                if pose is not None and self.toll_client.service_is_ready():
+                    rx, ry = pose[1], pose[2]
+                    ll = []
+                    for x, y in ((rx, ry), (rx + 100.0, ry), (rx, ry + 100.0)):
+                        req = ToLL.Request()
+                        req.map_point.x, req.map_point.y, req.map_point.z = x, y, 0.0
+                        res = await asyncio.wait_for(wait_future(self.toll_client.call_async(req), 0.02), 2.0)
+                        ll.append((res.ll_point.latitude, res.ll_point.longitude))
+                    (a0, b0), (a1, b1), (a2, b2) = ll
+                    if abs(a0) < 1e-3 and abs(b0) < 1e-3:      # datum yok (GPS gelmedi)
+                        self._ll_affine = None
+                    else:
+                        self._ll_affine = (a0, (a1 - a0) / 100.0, (a2 - a0) / 100.0,
+                                           b0, (b1 - b0) / 100.0, (b2 - b0) / 100.0, rx, ry)
+                        self._obs_built = (-1, 0.0)            # engel listesi yeni donusumle kurulsun
+            except Exception as e:
+                self.get_logger().warn(f"toLL donusumu alinamadi: {e}", throttle_duration_sec=30.0)
+            for _ in range(30 if self._ll_affine else 3):
+                await asyncio.sleep(1.0)
+                pose = self._fresh_map_pose()
+                if self._ll_affine and pose and math.hypot(pose[1] - self._ll_affine[6],
+                                                           pose[2] - self._ll_affine[7]) > 150.0:
+                    break
+
+    def _obs_cb(self):
+        """2 Hz: son taramayi harita hafizasina isle, web icin lat/lon listesini guncelle."""
+        m, pose = self._oak_scan_msg, self._fresh_map_pose()
+        if m is not None and m is not self._obs_last_scan and pose is not None \
+                and time.time() - self._oak_scan_ts < 0.6:
+            self._obs_last_scan = m
+            self._obs_mem.update(m, pose[1:])
+        v, now = self._obs_mem.version, time.time()
+        if self._ll_affine is None:
+            if self._obs_ll:
+                self._obs_ll = []
+                self._obs_v += 1
+            return
+        if v == self._obs_built[0] and now - self._obs_built[1] < 2.0:
+            return
+        cells = self._obs_mem.confirmed()
+        if cells:
+            lat, lon = self._xy_to_ll([c[0] for c in cells], [c[1] for c in cells])
+            self._obs_ll = [[round(float(a), 7), round(float(b), 7), 1 if now - c[2] < 2.0 else 0]
+                            for a, b, c in zip(lat, lon, cells)]
+        else:
+            self._obs_ll = []
+        self._obs_built = (v, now)
+        self._obs_v += 1
+
+    def clear_obstacle_map(self):
+        self._obs_mem.clear()
+        self._obs_built = (-1, 0.0)
+
     def set_stream(self, kind: str, watching: bool):
-        sources = {'depth': (Image, '/oak/stereo/image_raw', self._cam_qos),
+        sources = {'rgb': (CompressedImage, '/oak/rgb/image_raw/compressed', self._cam_qos),
+                   'depth': (Image, '/oak/stereo/image_raw', self._cam_qos),
                    'road': (CompressedImage, '/road_perception/overlay', 1)}
         if kind not in sources:
             return
@@ -571,6 +742,11 @@ class WebBridgeNode(Node):
         points = msg.poses
         if not points:
             self._current_path_ll = []
+            return
+        if self._ll_affine is not None:          # yerel donusum: servis cagrisi yok (2026-12-17)
+            sampled = points[::5] + [points[-1]]
+            lat, lon = self._xy_to_ll([p.pose.position.x for p in sampled], [p.pose.position.y for p in sampled])
+            self._current_path_ll = [{"lat": float(a), "lon": float(b)} for a, b in zip(lat, lon)]
             return
         sampled = points[::15]
         if points[-1] not in sampled:
@@ -1033,6 +1209,8 @@ class WebBridgeNode(Node):
         self._joy_target = (lin, math.radians(float(angular_z_deg)))
         self._joy_last_input = time.monotonic()
         self._joy_active = True
+        if self._joy_timer.is_canceled():
+            self._joy_timer.reset()
 
     @staticmethod
     def _step(cur: float, target: float, up: float, down: float, dt: float) -> float:
@@ -1043,6 +1221,7 @@ class WebBridgeNode(Node):
 
     def _joy_ramp_cb(self):
         if not self._joy_active:
+            self._joy_timer.cancel()
             return
         if time.monotonic() - self._joy_last_input > 0.5:
             self._joy_target = (0.0, 0.0)
@@ -1071,6 +1250,7 @@ async def on_startup():
     rclpy.init(args=None)
     ros_node = WebBridgeNode()
     ros_node._loop = asyncio.get_running_loop()
+    asyncio.get_running_loop().create_task(ros_node.refresh_ll_affine())
     executor = SingleThreadedExecutor()
     executor.add_node(ros_node)
 
@@ -1162,19 +1342,41 @@ async def camera_status():
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
     sent = 0
+    obs_sent = -1
     try:
         while True:
-            t = ros_node.telemetry()
+            t = dict(shared_telemetry())      # istemciler ayni anlik goruntuyu paylasir
             trace = ros_node._trace
             if len(trace) < sent:
                 sent = 0
                 t["trace_reset"] = True
             t["trace_add"] = [[round(q["lat"], 7), round(q["lon"], 7)] for q in trace[sent:]]
             sent = len(trace)
-            await ws.send_json(t)
+            # Haritadaki engel hafizasi yalniz degisince gonderilir (2026-12-17)
+            if ros_node._obs_v != obs_sent:
+                obs_sent = ros_node._obs_v
+                t["obstacle_map"] = ros_node._obs_ll
+            await ws.send_text(json.dumps(t, separators=(",", ":")))
             await asyncio.sleep(0.2)
     except Exception:
         pass
+
+
+_tel_cache: Dict[str, Any] = {"t": 0.0, "v": None}
+
+
+def shared_telemetry() -> Dict[str, Any]:
+    now = time.monotonic()
+    if _tel_cache["v"] is None or now - _tel_cache["t"] > 0.15:
+        _tel_cache["v"] = ros_node.telemetry()
+        _tel_cache["t"] = now
+    return _tel_cache["v"]
+
+
+@app.post("/api/obstacles/clear")
+async def api_obstacles_clear():
+    ros_node.clear_obstacle_map()
+    return {"ok": True}
 
 
 @app.post("/api/stop")

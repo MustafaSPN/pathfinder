@@ -863,6 +863,40 @@ Example:
   // Waypoints layer
   const wpLayer = L.layerGroup().addTo(map);
 
+  // Kamera engelleri (2026-12-17): backend /oak/scan'i harita hafızasına işler (0.2 m hücre).
+  // Kırmızı = son 2 s içinde görüldü, turuncu = daha önce görüldü. Yalnız gösterim, Nav2'yi etkilemez.
+  const obsRenderer = L.canvas({ padding: 0.3 });
+  const obsLayer = L.layerGroup().addTo(map);
+  let lastPathKey = "";
+  let obsCount = 0;
+  function renderObstacles(cells) {
+    obsLayer.clearLayers();
+    for (const [la, lo, fresh] of cells) {
+      L.circle([la, lo], { radius: 0.12, renderer: obsRenderer, stroke: false, interactive: false,
+        fillColor: fresh ? "#ef4444" : "#f59e0b", fillOpacity: fresh ? 0.9 : 0.6 }).addTo(obsLayer);
+    }
+    obsCount = cells.length;
+    const el = document.getElementById("obsInfo");
+    if (el) el.textContent = `Engel: ${obsCount}`;
+  }
+  const ObsControl = L.Control.extend({
+    options: { position: "topright" },
+    onAdd() {
+      const d = L.DomUtil.create("div", "leaflet-bar");
+      d.style.cssText = "background:#0f172a;color:#e2e8f0;padding:4px 8px;font:12px system-ui;display:flex;gap:6px;align-items:center";
+      d.innerHTML = `<label style="display:flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="obsShow" checked>` +
+        `<span id="obsInfo">Engel: 0</span></label><button id="obsClear" style="font:12px system-ui;cursor:pointer">Temizle</button>`;
+      L.DomEvent.disableClickPropagation(d);
+      d.querySelector("#obsShow").onchange = (e) => { if (e.target.checked) obsLayer.addTo(map); else map.removeLayer(obsLayer); };
+      d.querySelector("#obsClear").onclick = async () => {
+        try { await postJSON("/api/obstacles/clear", {}); renderObstacles([]); log("I", "Engel haritası temizlendi."); }
+        catch (e) { log("E", `Engel haritası temizlenemedi: ${e.message}`); }
+      };
+      return d;
+    }
+  });
+  map.addControl(new ObsControl());
+
   // ---------------------------
   // Waypoints: parse, render map markers, render drag list
   // ---------------------------
@@ -1058,7 +1092,10 @@ Example:
 
     if (Number.isFinite(yaw)) {
       robot.yaw_deg = ((yaw % 360) + 360) % 360;
-      robotMarker.setIcon(makeArrowIcon(robot.yaw_deg));
+      // İkonu her mesajda yeniden kurmak yerine mevcut SVG'yi döndür (tarayıcı yükü, 2026-12-17)
+      const svg = robotMarker.getElement() && robotMarker.getElement().querySelector("svg");
+      if (svg) svg.style.transform = `rotate(${robot.yaw_deg}deg)`;
+      else robotMarker.setIcon(makeArrowIcon(robot.yaw_deg));
       $("yaw").textContent = toFixedSafe(robot.yaw_deg, 1);
     }
 
@@ -1095,34 +1132,26 @@ Example:
       }
     } catch (e) {}
 
-    // Trace handling
-    if (Array.isArray(msg.trace)) {
-      trace = msg.trace.slice(-800);
-    } else if (Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
-      trace.push({ lat: robot.lat, lon: robot.lon });
-      if (trace.length > 800) trace = trace.slice(-800);
+    // Trace: yalnız yeni nokta geldiğinde çiz (2026-12-17: her mesajda 2 kez 800 nokta çiziliyordu)
+    if (msg.trace_reset || (Array.isArray(msg.trace_add) && msg.trace_add.length)) {
+      trace = traceAcc.slice(-800);
+      traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
     }
-    traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
 
-    // Update Nav2 Path
+    // Nav2 planı: yalnız değişince
     if (Array.isArray(msg.path)) {
-      navPathLine.setLatLngs(msg.path.map(p => [p.lat, p.lon]));
+      const n = msg.path.length, key = n ? `${n}:${msg.path[0].lat}:${msg.path[n - 1].lon}` : "0";
+      if (key !== lastPathKey) { lastPathKey = key; navPathLine.setLatLngs(msg.path.map(p => [p.lat, p.lon])); }
     }
-    // Trace handling (mevcut kodunuz)
-    if (Array.isArray(msg.trace)) {
-      trace = msg.trace.slice(-800);
-    } else if (Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
-      trace.push({ lat: robot.lat, lon: robot.lon });
-      if (trace.length > 800) trace = trace.slice(-800);
-    }
-    traceLine.setLatLngs(trace.map(p => [p.lat, p.lon]));
 
-    // --- YENİ EKLENEN KISIM: AUTO FOLLOW MANTIĞI ---
+    // Kamera engelleri (yalnız değişince gelir)
+    if (Array.isArray(msg.obstacle_map)) renderObstacles(msg.obstacle_map);
+
+    // Otomatik takip: robot merkezden 40 px'ten fazla kaydıysa animasyonsuz kaydır
     const autoCb = $("autoCenterCheck");
-    // Checkbox seçiliyse VE robot koordinatları geçerliyse
     if (autoCb && autoCb.checked && Number.isFinite(robot.lat) && Number.isFinite(robot.lon)) {
-      // Haritayı yumuşakça kaydır (Pan)
-      map.panTo([robot.lat, robot.lon], { animate: true, duration: 0.5 });
+      const p = map.latLngToContainerPoint([robot.lat, robot.lon]), c = map.getSize().divideBy(2);
+      if (p.distanceTo(c) > 40) map.panTo([robot.lat, robot.lon], { animate: false });
     }
 
   }

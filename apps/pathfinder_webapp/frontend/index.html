@@ -267,6 +267,7 @@
       <button id="zoomOutBtn">－ Uzaklaş</button>
       <hr>
       <button id="layerBtn" class="on" title="Saha haritası katmanı">▦ Harita</button>
+      <button id="obsBtn" class="on" title="Kameranın gördüğü engeller (kırmızı: şu an, turuncu: daha önce). Çift tık: temizle">⬤ Engeller</button>
       <button id="clearTraceBtn" title="Sürüş izini sil">✕ İzi sil</button>
     </div>
     <div class="float notice" id="notice"></div>
@@ -440,7 +441,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const EARTH = 6378137, RAD = Math.PI / 180, PLAN_SPEED = 0.4;
-const state = { tel: null, stopped: false, follow: true, layer: true, wps: [], undo: [], sel: -1, mode: "PLANNER",
+const state = { obsMap: [], obsShow: true, tel: null, stopped: false, follow: true, layer: true, wps: [], undo: [], sel: -1, mode: "PLANNER",
   tab: "mission", cam: "rgb", radarRange: 5, site: null, origin: null, saved: [], missionWps: null };
 
 function toast(msg, bad = false) {
@@ -478,6 +479,7 @@ $("tabs").addEventListener("click", (e) => {
   if (state.tab === "system") drawRadar();
   if (state.tab === "harita" && !$("haritaFrame").getAttribute("src")) $("haritaFrame").setAttribute("src", "/harita");
   $("haritaFrame").hidden = state.tab !== "harita";
+  if (state.tab !== "harita") requestDraw();
 });
 
 const canvas = $("mapCanvas"), ctx = canvas.getContext("2d");
@@ -551,6 +553,15 @@ function draw() {
   }
 
   drawPolyline(trace.map(p => toENU(p[0], p[1])), "#38bdf8", 2.5, null, .7);
+  if (state.obsShow && state.obsMap.length) {               // kamera engelleri (0.2 m hücre), 2026-12-17
+    const sz = Math.max(3, 0.2 * view.s);
+    for (const [la, lo, fresh] of state.obsMap) {
+      const [x, y] = w2s(...toENU(la, lo));
+      if (x < -sz || y < -sz || x > W + sz || y > H + sz) continue;
+      ctx.fillStyle = fresh ? "rgba(239,68,68,.9)" : "rgba(245,158,11,.65)";
+      ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+    }
+  }
   const t = state.tel;
   if (t && Array.isArray(t.path) && t.path.length > 1) {
     const pts = t.path.map(p => toENU(p.lat, p.lon));
@@ -678,6 +689,11 @@ $("fitBtn").onclick = () => { setFollow(false); state.site ? fitSite() : centerO
 $("zoomInBtn").onclick = () => zoomAt(1.5, view.W / 2, view.H / 2);
 $("zoomOutBtn").onclick = () => zoomAt(1 / 1.5, view.W / 2, view.H / 2);
 $("layerBtn").onclick = () => { state.layer = !state.layer; $("layerBtn").classList.toggle("on", state.layer); requestDraw(); };
+$("obsBtn").onclick = () => { state.obsShow = !state.obsShow; $("obsBtn").classList.toggle("on", state.obsShow); requestDraw(); };
+$("obsBtn").ondblclick = async () => {
+  try { await post("/api/obstacles/clear"); state.obsMap = []; requestDraw(); toast("Engel haritası temizlendi"); }
+  catch (e) { toast("Engel haritası temizlenemedi: " + e.message, true); }
+};
 $("clearTraceBtn").onclick = async () => {
   try { await post("/api/clear_trace"); trace = []; requestDraw(); toast("İz silindi"); } catch (e) { toast("İz silinemedi: " + e.message, true); }
 };
@@ -1009,7 +1025,7 @@ function applyTelemetry(t) {
   if (per.durum === "OK") setChip("chipObstacle", per.en_yakin_m != null ? `${per.en_yakin_m} m` : "temiz", per.en_yakin_m != null && per.en_yakin_m < 1 ? "warn" : "ok");
   else setChip("chipObstacle", per.durum ? "algı yok" : "-", per.durum ? "bad" : "");
   const scanHz = (h.camera_hz || {}).scan || 0;
-  setChip("chipScan", `${scanHz} Hz`, scanHz >= 10 ? "ok" : (scanHz > 0 ? "warn" : "bad"));
+  setChip("chipScan", `${scanHz} Hz`, scanHz >= 5 ? "ok" : (scanHz > 0 ? "warn" : "bad"));   // oak_scan 7.5 Hz (2026-12-17)
   const uvNow = h.undervoltage_now, temp = h.temp_c;
   setChip("chipPi", `${temp ?? "-"}°C${uvNow ? " · düşük voltaj" : ""}`, uvNow ? "bad" : ((h.undervoltage_seen || (temp || 0) > 75) ? "warn" : "ok"));
   $("camHz").textContent = `Tarama ${scanHz} Hz · renkli ${(h.camera_hz || {}).rgb || 0} Hz`;
@@ -1070,7 +1086,8 @@ function applyTelemetry(t) {
   if (t.trace_add && t.trace_add.length) trace.push(...t.trace_add);
   if (state.tab === "system") drawRadar();
   if (state.tab === "mission" && state.wps.length) { const d = planDistances(); $("sumDist").textContent = fmtDist(d.total); }
-  requestDraw();
+  if (Array.isArray(t.obstacle_map)) state.obsMap = t.obstacle_map;   // yalnız değişince gelir
+  if (state.tab !== "harita" && !document.hidden) requestDraw();       // Harita sekmesi açıkken bu tuval görünmez
 }
 
 async function loadSite() {
