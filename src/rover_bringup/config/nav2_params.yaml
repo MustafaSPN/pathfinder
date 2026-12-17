@@ -140,7 +140,7 @@ controller_server:
       PreferForwardCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 5.0
+        cost_weight: 15.0              # 5'te dar yerde %23 geri komut ve sik yon degisimi goruldu
         threshold_to_consider: 0.5
 
     # Eski denetleyici (yuklenmiyor, geri donus icin saklandi)

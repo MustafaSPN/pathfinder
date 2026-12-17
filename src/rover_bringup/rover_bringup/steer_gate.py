@@ -35,10 +35,19 @@ class SteerGate(Node):
         self.err_stop = p('err_stop_deg', 8.0).value         # bu farkin ustunde hiz kesilir
         self.fb_timeout = p('feedback_timeout_s', 0.5).value
         self.enabled = p('enabled', True).value
+        # Yon degisimi gecikmesi (2026-12-17): denetleyici (RPP/MPPI) dar yerde ileri<->geri arasinda
+        # 0.1-0.5 s'de bir gidip gelebiliyor. Ters yon istegi switch_hold_s boyunca surmedikce
+        # arac durur (tekerler yeni yone hazirlanir) ama vites degismez. Durgunluk idle_reset_s'yi
+        # gecince yon serbest kalir (duran arac her yone hemen kalkar).
+        self.switch_hold = p('switch_hold_s', 0.8).value
+        self.idle_reset = p('idle_reset_s', 1.0).value
 
         self.meas = None
         self.meas_t = 0.0
         self.gated_since = None
+        self.dir = 0
+        self.move_t = 0.0      # son hareket istegi (|v| >= 0.02) zamani, bekletilenler dahil
+        self.flip_since = None
         self.create_subscription(Float32, 'mkmini/steering_angle', self._on_steer, qos_profile_sensor_data)
         self.create_subscription(Twist, '/cmd_vel_mux', self._on_cmd, 10)
         # ESP aboneligi best-effort; reliable yayinci her ikisiyle de eslesir
@@ -56,7 +65,30 @@ class SteerGate(Node):
 
     def _on_cmd(self, msg):
         v, wz = msg.linear.x, msg.angular.z
-        fresh = self.meas is not None and time.monotonic() - self.meas_t < self.fb_timeout
+        now = time.monotonic()
+        if self.enabled and abs(v) >= 0.02:
+            s = 1 if v > 0 else -1
+            if self.dir != 0 and now - self.move_t > self.idle_reset:
+                self.dir = 0           # uzun sure sifir hiz istendi: yon serbest
+            self.move_t = now
+            if self.dir == 0 or s == self.dir:
+                if self.flip_since is not None:
+                    self.get_logger().info('yon degisimi istegi geri cekildi')
+                self.dir, self.flip_since = s, None
+            else:
+                if self.flip_since is None:
+                    self.flip_since = now
+                if now - self.flip_since < self.switch_hold:
+                    # dur; tekerleri yeni yonun acisina hazirla (ESP v=0'da aciyi +0.1 m/s ile hesaplar)
+                    target = self._target_deg(v, wz)
+                    out = Twist()
+                    out.angular.z = math.tan(math.radians(target)) * self.min_v / self.L
+                    self.pub.publish(out)
+                    return
+                self.get_logger().info(f'yon degisimi kabul: {"geri" if s < 0 else "ileri"} '
+                                       f'({now - self.flip_since:.1f} s surdu)')
+                self.dir, self.flip_since = s, None
+        fresh = self.meas is not None and now - self.meas_t < self.fb_timeout
         if not self.enabled or not fresh or abs(v) < 1e-3:
             self.pub.publish(msg)
             return
