@@ -66,15 +66,15 @@
   </joint>
 
   <!-- gps_link = KONUM anteni (alicinin ANT1 / ana anten girisi): /fix ve /gps/imu bu cercevede.
-       DOGRULANACAK: hangi anten ANT1'e takili? Su an ON anten varsayildi (eski aracta da gps_link ondeydi).
-       Arka anten ana ise origin'i (-0.049 0 0.345) yapin. -->
+       ARKA anten (2026-12-18): kablo yeri duzeltildi, RTK + jiroskop kaydiyla dogrulandi (arka aksa ~0 m).
+       Ana arka -> ikinci on oldugu icin HEADINGA dogrudan aracin burnunu verir. -->
   <link name="gps_link">
     <visual><geometry><cylinder radius="0.045" length="0.02"/></geometry><material name="black"/></visual>
   </link>
   <joint name="gps_joint" type="fixed">
     <parent link="base_link"/>
     <child link="gps_link"/>
-    <origin xyz="0.611 0 0.345" rpy="0 0 0"/>
+    <origin xyz="-0.049 0 0.345" rpy="0 0 0"/>
   </joint>
 
   <!-- GECICI: IMU su an takili degil (BNO055 cikarildi, ileride OAK-D IMU). Govde ortasi varsayildi. -->
