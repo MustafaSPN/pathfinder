@@ -165,7 +165,9 @@ controller_server:
       min_lookahead_dist: 2.0
       max_lookahead_dist: 3.0
       transform_tolerance: 1.0
-      max_robot_pose_search_dist: 10.0
+      # 10 m'de RPP, ayni yerden gecen geri ve ileri parcalari karistiriyordu: plan "35 cm geri, sonra ileri"
+      # iken geri kismi atlayip engele yoneliyor, duruyordu (saha + sanal arac, 2026-12-18)
+      max_robot_pose_search_dist: 0.5
 
       # Yerinde donus YOK
       use_rotate_to_heading: false
