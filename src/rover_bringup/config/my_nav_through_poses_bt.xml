@@ -17,18 +17,20 @@
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="1.0">
           <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
-            <Fallback>
-              <ReactiveSequence>
-                <Inverter>
-                  <GlobalUpdatedGoal/>
-                </Inverter>
-                <IsPathValid path="{path}"/>
-              </ReactiveSequence>
-              <ReactiveSequence>
-                <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
+            <!-- 2026-12-18: gecilen nokta her saniye silinir (eskiden yalniz yeniden planlarken: nokta cok
+                 geride kaldiysa silinmiyor, plan oraya geri donuyordu). Liste degisince yeniden planlanir. -->
+            <ReactiveSequence>
+              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
+              <Fallback>
+                <ReactiveSequence>
+                  <Inverter>
+                    <GlobalUpdatedGoal/>
+                  </Inverter>
+                  <IsPathValid path="{path}"/>
+                </ReactiveSequence>
                 <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
-              </ReactiveSequence>
-            </Fallback>
+              </Fallback>
+            </ReactiveSequence>
             <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
           </RecoveryNode>
         </RateController>

@@ -1,7 +1,7 @@
 # ==========================================
 # NAV2 PARAMS - MK-mini (Ackermann), 2026-12-16
 # Sistem: GPS + ESP32 teker odometrisi (odom_esp, 20 Hz) + OAK derinlik engel taramasi (/oak/scan, 2026-12-17)
-# Planner: Smac Hybrid-A* (Reeds-Shepp: ileri + geri, en kucuk donus yaricapi 1.6 m)
+# Planner: Smac Hybrid-A* (Reeds-Shepp: ileri + geri, plan donus yaricapi 2.0 m)
 # Controller: Regulated Pure Pursuit (yerinde donus yok)
 #
 # Arac: govde 0.90 x 0.60 m, aks mesafesi 0.60, iz 0.518, azami hiz 2.7 m/s
@@ -91,7 +91,7 @@ controller_server:
       gamma: 0.015
       motion_model: "Ackermann"
       AckermannConstraints:
-        min_turning_r: 1.6           # planlayici minimum_turning_radius ile ayni
+        min_turning_r: 2.0           # planlayici minimum_turning_radius ile ayni
       prune_distance: 4.0
       transform_tolerance: 1.0
       reset_period: 1.0
@@ -158,11 +158,11 @@ controller_server:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
 
       desired_linear_vel: 1.5           # 2026-12-17 kullanici karari: azami 1.5 m/s (arac azami 2.7)
-      # Ackermann: egrilik = 2*y/L^2. Lookahead >= ~1.2 m olunca istenen donus yaricapi
-      # direksiyon sinirinin (27 derece, R ~1.18 m) altina pek dusmez.
+      # Ackermann: egrilik = 2*y/L^2. Arac en dar ~1.6 m donebiliyor; kisa lookahead'de (1.2 m) kucuk
+      # sapmada bile direksiyon tam kilide gidip arac daire ciziyordu (saha kaydi 2026-12-17).
       use_velocity_scaled_lookahead_dist: true
       lookahead_time: 2.0                # 1.5 m/s -> 3.0 m (max_lookahead_dist)
-      min_lookahead_dist: 1.2
+      min_lookahead_dist: 2.0
       max_lookahead_dist: 3.0
       transform_tolerance: 1.0
       max_robot_pose_search_dist: 10.0
@@ -204,8 +204,8 @@ planner_server:
       motion_model_for_search: "REEDS_SHEPP"  # ileri + geri; yalniz ileri icin "DUBIN"
       angle_quantization_bins: 72
       analytic_expansion_ratio: 3.5
-      analytic_expansion_max_length: 3.0
-      minimum_turning_radius: 1.6          # kilavuz (arka aks icin geometrik sinir ~1.18 m, pay birakildi)
+      analytic_expansion_max_length: 8.0   # >= 4 x donus yaricapi olmali; 3'te gereksiz ileri/geri (2026-12-18)
+      minimum_turning_radius: 2.0          # arac tam kilitte ~1.6 m donebiliyor (kilavuz + RTK olcumu); 1.6'da pay yoktu (2026-12-18)
       reverse_penalty: 2.0                 # 5'te geri manevra yerine buyuk ileri donguler (25-33 m yol), RPP ile 2 (2026-12-18)
       change_penalty: 0.2                  # donus yonu (sag<->sol) degisim cezasi
       non_straight_penalty: 1.2

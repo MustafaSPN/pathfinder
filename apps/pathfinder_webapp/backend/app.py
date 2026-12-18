@@ -974,7 +974,7 @@ class WebBridgeNode(Node):
     # Burada her nokta icin dogal yon (gidis dogrultusu) + 7 yon daha denenir; bu ayak + bir sonraki
     # ayak toplam maliyeti en dusuk olan secilir (geri gitme/dolambac cezali). Arac hareket etmez,
     # yalniz plan hesaplanir (gorev gonderilirken birkac saniye).
-    REVERSE_WEIGHT = 15.0   # nav2_params GridBased.reverse_penalty ile ayni
+    REVERSE_WEIGHT = 2.0   # nav2_params GridBased.reverse_penalty ile ayni
 
     async def _plan_cost(self, start, goal):
         g = ComputePathToPose.Goal()
