@@ -9,7 +9,8 @@ def wrap(a):
 
 
 class HeadingFusion:
-    # MK-mini: odom_esp donus hizi direksiyon acisindan (bisiklet modeli), kayma duzeltmesi gerekmez.
+    # Yalniz jiroskop yokken kullanilir. MK-mini: odom_esp donusu direksiyon acisindan (bisiklet modeli);
+    # sert donuste ~%30 fazla (RTK, 2026-12-17), oran aciya bagli olabilir -> sabit carpan konmadi.
     # (Paletli/kaymali surus icin 1/1.32 idi.)
     WHEEL_YAW_SCALE = 1.0
     IMU_TIMEOUT = 0.5

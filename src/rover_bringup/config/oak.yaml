@@ -8,7 +8,7 @@
     pipeline_gen:
       i_pipeline_type: RGBD
       i_nn_type: none
-      i_enable_imu: false   # kullanilmiyor (konum BNO055 jiroskobundan)
+      i_enable_imu: true    # donus hizi: localization_filter -> EKF (2026-12-18)
     rgb:
       i_fps: 15.0
       i_width: 640

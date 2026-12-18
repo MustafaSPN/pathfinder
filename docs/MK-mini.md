@@ -44,8 +44,8 @@ kamera konumu, `ground_z` (−0,12) ve `body_box` (−0,15, 0,75, −0,30, 0,30)
 
 ## Konum
 
-- IMU takılı değil (BNO055 çıkarıldı, ileride OAK-D IMU kullanılacak). `IMU=1 ./rover_launch.sh` ile açılır.
-- EKF (odom ve map): `odom_esp` üzerinden vx, vy (=0, Ackermann kısıtı) ve vyaw (direksiyondan) kullanılır.
+- BNO055 çıkarıldı. Dönüş hızı OAK-D'nin jiroskopundan gelir (`localization_filter` → `/oak/yaw_rate`).
+- EKF (odom ve map): `odom_esp` üzerinden vx ve vy (=0, Ackermann kısıtı); vyaw jiroskoptan. Odometri dönüşü (`/odom_yaw_rate`) jiroskop varken düşük güvenle girer, jiroskop susarsa devreye girer.
   Map EKF ayrıca GPS konumunu ve GPS yönünü kullanır. Yön girdisi `imu0` olmalıdır, çünkü
   robot_localization girdileri 0'dan başlayarak sırayla okur.
 - `heading_core.WHEEL_YAW_SCALE = 1.0`. Eskiden paletli aracın kaymasını düzeltmek için 1/1,32 idi.
