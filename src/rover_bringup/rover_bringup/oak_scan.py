@@ -58,6 +58,12 @@ class OakScan(Node):
         # Govde filtresi: base_link'te bu kutunun icindeki noktalar yok sayilir
         self.body = p('body_box', [-0.45, 0.45, -0.30, 0.30]).value  # xmin xmax ymin ymax
         self.stale_timeout = p('stale_timeout', 1.0).value
+        # Gunes parlamasi (2026-12-18): kamera gunese bakinca en kisa olculebilir mesafede (~0.46 m) havada
+        # asili sahte leke cikiyor, aracla birlikte gidiyor. Lense ghost_depth'ten yakin olup ghost_floor
+        # altina inmeyen kume engel sayilmaz; o yon NaN (bilinmiyor) olur, haritadaki eski engel silinmez.
+        # Yere basan gercek cisim bu mesafede ~0.16 m yukseklige kadar gorunur, etkilenmez.
+        self.ghost_depth = p('ghost_depth', 0.6).value       # 0 = kapali
+        self.ghost_floor = p('ghost_floor', 0.30).value      # zeminden (m)
         # Islenen tarama hizi (Hz). Derinlik 15 fps; 7.5 = her 2. kare (islemci payi, 2026-12-17)
         self.min_period = 0.9 / max(float(p('rate_hz', 20.0).value), 0.1)
         self.nbins = int(p('bins', 720).value)
@@ -130,7 +136,7 @@ class OakScan(Node):
 
         xmin, xmax, ymin, ymax = self.body
         outside = ~((x > xmin) & (x < xmax) & (y > ymin) & (y < ymax))
-        x, y, zz = x[outside], y[outside], zz[outside]
+        x, y, zz, z = x[outside], y[outside], zz[outside], z[outside]
         r = np.hypot(x, y)
         ang = np.arctan2(y, x)
         idx = ((ang + math.pi) / (2 * math.pi) * self.nbins).astype(np.int32) % self.nbins
@@ -143,6 +149,16 @@ class OakScan(Node):
         a, b, c = self.plane
         hgt = zz - (a + b * x + c * y)
         ob = (hgt >= self.obst_min_h) & (hgt <= self.obst_max_h) & (r >= self.range_min) & (r <= self.range_max)
+        ghost = np.zeros(self.nbins, bool)
+        close = ob & (z < self.ghost_depth)
+        if close.any():
+            low = np.full(self.nbins, np.inf)
+            np.minimum.at(low, idx[close], hgt[close])
+            # komsu dilimlerle (+-3 = 1.5 derece) birlikte bak: cismin kenari tek basina havada gorunmesin
+            low = np.min([np.roll(low, k) for k in range(-3, 4)], axis=0)
+            ghost[idx[close]] = True
+            ghost &= low > self.ghost_floor
+            ob &= ~(close & ghost[idx])
         ranges = np.full(self.nbins, np.inf, np.float32)
         if ob.any():
             oi, orr = idx[ob], r[ob]
@@ -156,7 +172,7 @@ class OakScan(Node):
             # gurultu esigi: mesafeyle olceklenen en az nokta sayisi
             need = np.clip(np.ceil(self.hits_1m / np.maximum(ranges, 0.3) ** 2), self.min_hits, 40)
             ranges[has & (cnt < need)] = np.inf
-        ranges[~seen] = np.nan
+        ranges[~seen | (ghost & np.isinf(ranges))] = np.nan
         ranges = self.temporal(ranges, msg.header.stamp)
 
         sc = LaserScan()
@@ -180,6 +196,7 @@ class OakScan(Node):
             'zemin_egim_deg': round(math.degrees(math.atan(self.plane[1])), 1),
             'zemin_yanal_deg': round(math.degrees(math.atan(self.plane[2])), 1),
             'zemin_bulundu': self.plane_ok,
+            'sahte_dilim': int(ghost.sum()),
         }
 
     def fit_ground(self, x, y, z):
