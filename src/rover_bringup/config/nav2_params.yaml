@@ -48,7 +48,7 @@ controller_server:
     min_x_velocity_threshold: 0.005
     min_y_velocity_threshold: 0.005
     min_theta_velocity_threshold: 0.005
-    failure_tolerance: 5.0
+    failure_tolerance: 1.0       # 5'te engel onunde 5 s bos bekliyordu; 1 s sonra geri gidip yeniden planlar (2026-12-18)
 
     progress_checker_plugin: "progress_checker"
     goal_checker_plugins: ["goal_checker"]
@@ -64,7 +64,7 @@ controller_server:
     goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      xy_goal_tolerance: 1.0     # son nokta: 1 m icine girince vardi (2026-12-17)
+      xy_goal_tolerance: 1.5     # son nokta: 1.5 m icine girince vardi; 1.0'da kil payi kacirip 17 s manevra yapti (2026-12-18)
       yaw_goal_tolerance: 3.14   # yon fark etmez (GPS hedefleri)
 
     # MPPI (2026-12-17): RPP geri gitme acikken takip noktasi aracin yanina dustugunde her 0.5 s'de
@@ -243,7 +243,7 @@ global_costmap:
       rolling_window: false
       always_send_full_costmap: true
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
-      footprint_padding: 0.08     # duvarli alan: her yonde 8 cm guvenlik payi (2026-12-17)
+      footprint_padding: 0.18     # plan engelden 18 cm uzak gecsin, surus denetimi (yerel) 8 cm; sahada 9 cm kalmisti (2026-12-18)
       # Kayitli saha haritasi (geo_map) + OAK derinlik engelleri (oak_scan) + sisirme (2026-12-17)
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
 
