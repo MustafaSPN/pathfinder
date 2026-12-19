@@ -76,6 +76,12 @@ class OakScan(Node):
         self.band_h = float(p('band_height', 0.30).value)
         self.band_bins = int(p('band_bins', 60).value)       # 0.5 derecelik dilim: 60 = 30 derece
         self.sus_hist = []
+        # Arac dururken gokyuzundeki sahte leke de yerinde duruyor, confirm_k yetmiyor (2026-12-19). Alti bos serit,
+        # float_near otesinde, arac en az float_move kadar baska yerdeyken de ayni noktada gorulduyse engel olur.
+        self.float_move = float(p('float_move', 0.3).value)  # 0 = kapali
+        self.float_near = float(p('float_near', 1.5).value)
+        self.key_hist = []                                   # (x, y, noktalar): her ~0.1 m'de bir tarama
+        self.flo = None
         # Uzak noktalara onay (2026-12-19): near_m otesindeki engel, son far_n taramanin far_k tanesinde odom'da ayni
         # yerde gorulmediyse NaN (bilinmiyor) olur. Hedefin yanina tek kez yazilan nokta silinmeyip yolu kapatiyordu.
         self.far_n = int(p('far_confirm_n', 5).value)         # 0 = kapali
@@ -182,9 +188,13 @@ class OakScan(Node):
             sus = self.suspect(ob, hgt, r, idx)
             if sus.any():
                 solid = self.bin_ranges(ob & ~sus, idx, r)
-                ranges = self.confirm(ranges, solid)
+                full, ranges = ranges, self.confirm(ranges, solid)
+                if self.float_move > 0 and self.flo.any():
+                    ranges = self.float_check(ranges, self.bin_ranges(ob & ~self.flo, idx, r), solid, self.pose_now())
             else:
+                full = ranges
                 self.confirm(ranges, ranges)
+            self.key_add(full, self.pose_now())
         ranges[~seen | (ghost & np.isinf(ranges))] = np.nan
         ranges = self.temporal(ranges, msg.header.stamp)
         if self.far_n > 0:
@@ -250,6 +260,7 @@ class OakScan(Node):
         cols = max(self.K[0] / self.step * 2 * math.pi / self.nbins, 1.0)   # dilim basina piksel sutunu
         sus = high & (spread(count(low), 3, 2)[idx, rc] < 3) & \
             (spread(count(high), 0, 1)[idx, rc] < self.float_rows * cols)
+        self.flo = sus.copy()
         # Alcak bant: bu dilimde ayni mesafede band_h ustunde hic nokta yok
         flat = ob & (hgt < self.band_h)
         flat &= spread(count(ob & (hgt >= self.band_h)), 1, 2)[idx, rc] == 0
@@ -281,6 +292,30 @@ class OakScan(Node):
         a = -math.pi + (b + 0.5) * 2 * math.pi / self.nbins + pose[2]
         self.sus_hist.append(np.stack([pose[0] + full[b] * np.cos(a), pose[1] + full[b] * np.sin(a)], 1))
         self.sus_hist = self.sus_hist[-self.conf_n:]
+        return out
+
+    def to_odom(self, ranges, b, pose):
+        a = -math.pi + (b + 0.5) * 2 * math.pi / self.nbins + pose[2]
+        return np.stack([pose[0] + ranges[b] * np.cos(a), pose[1] + ranges[b] * np.sin(a)], 1)
+
+    def key_add(self, full, pose):
+        if pose is None or (self.key_hist and math.hypot(pose[0] - self.key_hist[-1][0], pose[1] - self.key_hist[-1][1]) < 0.1):
+            return
+        self.key_hist = (self.key_hist + [(pose[0], pose[1], self.to_odom(full, np.flatnonzero(np.isfinite(full)), pose))])[-20:]
+
+    def float_check(self, ranges, nofloat, solid, pose):
+        """Havada duran serit: baska bir konumdan da ayni yerde gorulmediyse kesin noktalarin mesafesi kullanilir."""
+        q = np.flatnonzero(np.isfinite(ranges) & (ranges < nofloat - 0.3) & (ranges > self.float_near))
+        if pose is None or not q.size:
+            return ranges
+        pts = self.to_odom(ranges, q, pose)
+        ok = np.zeros(q.size, bool)
+        for x, y, h in self.key_hist:
+            if len(h) and math.hypot(pose[0] - x, pose[1] - y) >= self.float_move:
+                ok |= ((pts[:, None] - h[None]) ** 2).sum(2).min(1) < self.conf_tol ** 2
+        out = ranges.copy()
+        out[q[~ok]] = solid[q[~ok]]
+        self.sus_count = getattr(self, 'sus_count', 0) + int((~ok).sum())
         return out
 
     def far_confirm(self, ranges, pose):
