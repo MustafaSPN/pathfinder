@@ -3,6 +3,8 @@
 //            FAILURE (= bulundugu yerden yeniden planla).
 //  YeniHedef (2026-12-19): hedef listesi degistiyse SUCCESS. GlobalUpdatedGoal'dan farki: yalniz gecilen
 //            ara noktalar bastan silindiyse degisti saymaz; eldeki yol kalan noktalardan zaten geciyor.
+//  YolTemizle (2026-12-19): ust uste binen noktalari siler. Ara noktada iki rota eklenirken ayni nokta iki
+//            kez yaziliyor, RPP o noktadaki ileri/geri degisimini goremiyor ve erkenden geri vitese geciyordu.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "behaviortree_cpp_v3/action_node.h"
 #include "behaviortree_cpp_v3/bt_factory.h"
 #include "nav2_util/odometry_utils.hpp"
 #include "nav2_util/robot_utils.hpp"
@@ -129,8 +132,36 @@ private:
   Hedefler son_;
 };
 
+class YolTemizle : public BT::SyncActionNode
+{
+public:
+  YolTemizle(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::SyncActionNode(n, c) {}
+  static BT::PortsList providedPorts()
+  {
+    return {BT::BidirectionalPort<Path>("path"), BT::InputPort<double>("min_aralik", 0.05, "m")};
+  }
+  BT::NodeStatus tick() override
+  {
+    Path p;
+    double m = 0.05;
+    getInput("min_aralik", m);
+    if (!getInput("path", p) || p.poses.size() < 3) {return BT::NodeStatus::SUCCESS;}
+    Path y;
+    y.header = p.header;
+    for (const auto & q : p.poses) {
+      if (y.poses.empty() || std::hypot(q.pose.position.x - y.poses.back().pose.position.x,
+        q.pose.position.y - y.poses.back().pose.position.y) >= m) {y.poses.push_back(q);}
+    }
+    if (y.poses.size() > 1) {y.poses.back() = p.poses.back();}   // son nokta hep hedefin kendisi
+    if (y.poses.size() > 1 && y.poses.size() < p.poses.size()) {setOutput("path", y);}
+    return BT::NodeStatus::SUCCESS;
+  }
+};
+
 BT_REGISTER_NODES(factory)
 {
+  factory.registerNodeType<YolTemizle>("YolTemizle");
   factory.registerNodeType<YeniHedef>("YeniHedef");
   factory.registerNodeType<YoldaMi>("YoldaMi");
 }

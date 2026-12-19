@@ -32,7 +32,11 @@
                   <!-- rover_bt: yoldan sapinca eski yola donmek yerine oradan yeniden planla (2026-12-19) -->
                   <YoldaMi path="{path}" max_dist="0.5" max_yaw="0.7" min_sure="2.0"/>
                 </ReactiveSequence>
-                <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+                <Sequence>
+                  <!-- rover_bt: ust uste binen noktalari siler; RPP ara noktadaki yon degisimini gorsun (2026-12-19) -->
+                  <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+                  <YolTemizle path="{path}"/>
+                </Sequence>
               </Fallback>
             </ReactiveSequence>
             <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
@@ -45,7 +49,10 @@
                  engele varmadan durur (arkada sensor yok), geri gidemese de yeniden planlanir. -->
             <ForceSuccess><BackUp backup_dist="0.9" backup_speed="0.8"/></ForceSuccess>
             <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
-            <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+            <Sequence>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              <YolTemizle path="{path}"/>
+            </Sequence>
           </Sequence>
         </RecoveryNode>
       </PipelineSequence>
