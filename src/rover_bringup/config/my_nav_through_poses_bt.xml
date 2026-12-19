@@ -28,7 +28,8 @@
                   <Inverter>
                     <YeniHedef goals="{goals}"/>
                   </Inverter>
-                  <IsPathValid path="{path}"/>
+                  <!-- rover_bt: yolun yalniz onundeki 5 m'sine, 8 cm payla bakar; uzaktaki sorun manevrayi bozmaz (2026-12-19) -->
+                  <YolAcik path="{path}" mesafe="5.0" pay="0.08"/>
                   <!-- rover_bt: yoldan sapinca eski yola donmek yerine oradan yeniden planla (2026-12-19) -->
                   <YoldaMi path="{path}" max_dist="0.5" max_yaw="0.7" min_sure="2.0"/>
                 </ReactiveSequence>

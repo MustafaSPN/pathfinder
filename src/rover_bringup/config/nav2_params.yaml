@@ -333,9 +333,10 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         # Smac Hybrid footprint carpisma denetimi icin >= cevrel yaricap
-        # (padding 0.08 ile hypot(0.85, 0.40) = 0.94; 2026-12-17)
-        inflation_radius: 1.0
-        cost_scaling_factor: 3.0
+        # (padding 0.18 ile hypot(0.95, 0.50) = 1.07). Yavas azalan maliyet: yer varsa rota engelden en az
+        # ~50 cm uzak durur, dar yerde 18 cm'ye (footprint_padding) kadar iner (2026-12-19)
+        inflation_radius: 1.1
+        cost_scaling_factor: 0.7
 
 local_costmap:
   local_costmap:

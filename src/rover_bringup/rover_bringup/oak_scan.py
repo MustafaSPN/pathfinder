@@ -76,6 +76,12 @@ class OakScan(Node):
         self.band_h = float(p('band_height', 0.30).value)
         self.band_bins = int(p('band_bins', 60).value)       # 0.5 derecelik dilim: 60 = 30 derece
         self.sus_hist = []
+        # Uzak noktalara onay (2026-12-19): near_m otesindeki engel, son far_n taramanin far_k tanesinde odom'da ayni
+        # yerde gorulmediyse NaN (bilinmiyor) olur. Hedefin yanina tek kez yazilan nokta silinmeyip yolu kapatiyordu.
+        self.far_n = int(p('far_confirm_n', 5).value)         # 0 = kapali
+        self.far_k = int(p('far_confirm_k', 3).value)
+        self.far_tol = float(p('far_confirm_tol', 0.25).value)
+        self.far_hist = []
         # Islenen tarama hizi (Hz). Derinlik 15 fps; 7.5 = her 2. kare (islemci payi, 2026-12-17)
         self.min_period = 0.9 / max(float(p('rate_hz', 20.0).value), 0.1)
         self.nbins = int(p('bins', 720).value)
@@ -181,6 +187,8 @@ class OakScan(Node):
                 self.confirm(ranges, ranges)
         ranges[~seen | (ghost & np.isinf(ranges))] = np.nan
         ranges = self.temporal(ranges, msg.header.stamp)
+        if self.far_n > 0:
+            ranges = self.far_confirm(ranges, self.pose_now())
 
         sc = LaserScan()
         sc.header.stamp = msg.header.stamp
@@ -273,6 +281,25 @@ class OakScan(Node):
         a = -math.pi + (b + 0.5) * 2 * math.pi / self.nbins + pose[2]
         self.sus_hist.append(np.stack([pose[0] + full[b] * np.cos(a), pose[1] + full[b] * np.sin(a)], 1))
         self.sus_hist = self.sus_hist[-self.conf_n:]
+        return out
+
+    def far_confirm(self, ranges, pose):
+        """near_m otesinde yeterince tekrar gorulmeyen nokta: ne engel yazilir ne de orasi temizlenir."""
+        if pose is None:                                     # konum yoksa guvenli taraf: hepsi engel
+            return ranges
+        b = np.flatnonzero(np.isfinite(ranges))
+        a = -math.pi + b * 2 * math.pi / self.nbins + pose[2]
+        pts = np.stack([pose[0] + ranges[b] * np.cos(a), pose[1] + ranges[b] * np.sin(a)], 1)
+        self.far_hist = (self.far_hist + [pts])[-self.far_n:]
+        far = ranges[b] > self.near_m
+        if not far.any():
+            return ranges
+        n = np.zeros(int(far.sum()), np.int32)
+        for h in self.far_hist:
+            if len(h):
+                n += ((pts[far][:, None] - h[None]) ** 2).sum(2).min(1) < self.far_tol ** 2
+        out = ranges.copy()
+        out[b[far][n < self.far_k]] = np.nan
         return out
 
     def pose_now(self):
