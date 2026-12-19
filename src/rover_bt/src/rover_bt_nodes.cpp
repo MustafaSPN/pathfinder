@@ -1,14 +1,19 @@
 // Nav2 davranis agaci parcalari (2026-12-18). IsPathValid yalniz carpismaya bakar; burada:
 //  YoldaMi : arac yoldan / yon olarak saptiysa, ya da ters yonde baslayan planda durana kadar kaydiysa
 //            FAILURE (= bulundugu yerden yeniden planla).
+//  YeniHedef (2026-12-19): hedef listesi degistiyse SUCCESS. GlobalUpdatedGoal'dan farki: yalniz gecilen
+//            ara noktalar bastan silindiyse degisti saymaz; eldeki yol kalan noktalardan zaten geciyor.
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "behaviortree_cpp_v3/bt_factory.h"
 #include "nav2_util/odometry_utils.hpp"
 #include "nav2_util/robot_utils.hpp"
+#include "geometry_msgs/msg/pose_stamped.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "tf2/utils.h"
@@ -100,7 +105,32 @@ private:
   bool kayiyor_{false};
 };
 
+class YeniHedef : public BT::ConditionNode
+{
+public:
+  using Hedefler = std::vector<geometry_msgs::msg::PoseStamped>;
+  YeniHedef(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::ConditionNode(n, c) {}
+  static BT::PortsList providedPorts() {return {BT::InputPort<Hedefler>("goals")};}
+  BT::NodeStatus tick() override
+  {
+    Hedefler h;
+    getInput("goals", h);
+    // Zaman damgasi da karsilastirilir: ayni noktaya yeniden gonderilen gorev yeni hedeftir.
+    const bool ayni = !ilk_ && !h.empty() && h.size() <= son_.size() &&
+      std::equal(h.begin(), h.end(), son_.end() - static_cast<std::ptrdiff_t>(h.size()));
+    ilk_ = false;
+    son_ = h;
+    return ayni ? BT::NodeStatus::FAILURE : BT::NodeStatus::SUCCESS;
+  }
+
+private:
+  bool ilk_{true};
+  Hedefler son_;
+};
+
 BT_REGISTER_NODES(factory)
 {
+  factory.registerNodeType<YeniHedef>("YeniHedef");
   factory.registerNodeType<YoldaMi>("YoldaMi");
 }

@@ -18,13 +18,15 @@
         <RateController hz="2.0">
           <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
             <!-- 2026-12-18: gecilen nokta her saniye silinir (eskiden yalniz yeniden planlarken: nokta cok
-                 geride kaldiysa silinmiyor, plan oraya geri donuyordu). Liste degisince yeniden planlanir. -->
+                 geride kaldiysa silinmiyor, plan oraya geri donuyordu).
+                 2026-12-19: nokta gecilince yeniden planlanmaz (YeniHedef), eldeki yol sonrakilerden geciyor;
+                 bos yolda durup geri gidiyordu. Yeni gorev, engel ya da sapma yine yeniden planlatir. -->
             <ReactiveSequence>
               <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
               <Fallback>
                 <ReactiveSequence>
                   <Inverter>
-                    <GlobalUpdatedGoal/>
+                    <YeniHedef goals="{goals}"/>
                   </Inverter>
                   <IsPathValid path="{path}"/>
                   <!-- rover_bt: yoldan sapinca eski yola donmek yerine oradan yeniden planla (2026-12-19) -->

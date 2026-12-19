@@ -20,7 +20,7 @@ bt_navigator:
     wait_for_service_timeout: 1000
     navigators: ["navigate_to_pose", "navigate_through_poses"]
     # Varsayilan Nav2 agaclari Spin icerir; Ackermann yerinde donemez -> kendi agaclarimiz
-    # Liste verilince Nav2 varsayilanlari yuklemez; hepsi + rover_bt (YoldaMi)
+    # Liste verilince Nav2 varsayilanlari yuklemez; hepsi + rover_bt (YoldaMi, YeniHedef)
     plugin_lib_names:
       - nav2_assisted_teleop_action_bt_node
       - nav2_assisted_teleop_cancel_bt_node
