@@ -64,6 +64,18 @@ class OakScan(Node):
         # Yere basan gercek cisim bu mesafede ~0.16 m yukseklige kadar gorunur, etkilenmez.
         self.ghost_depth = p('ghost_depth', 0.6).value       # 0 = kapali
         self.ghost_floor = p('ghost_floor', 0.30).value      # zeminden (m)
+        # Supheli engeller (2026-12-18, saha kareleri): (a) alti bos ince serit - gunese yakin bakarken gokyuzunde
+        # cikan sahte derinlik; (b) gorusun cogunu kaplayan alcak bant - zemin egimi degisirken yolun kendisi.
+        # Bunlar silinmez, dogrulanir: son confirm_n taramanin en az confirm_k tanesinde odom'da ayni yerde
+        # (confirm_tol) gorulurse engel olur. Gercek cisim yerinde durur (%85-99), sahte yer degistirir (%0-26).
+        self.conf_n = int(p('confirm_n', 5).value)           # 0 = kapali
+        self.conf_k = int(p('confirm_k', 4).value)
+        self.conf_tol = float(p('confirm_tol', 0.25).value)
+        self.float_h = float(p('float_height', 0.35).value)  # bunun altinda dayanagi olan her sey kesin engel
+        self.float_rows = int(p('float_rows', 12).value)     # bundan kalin cisim (arac tamponu vb.) kesin engel
+        self.band_h = float(p('band_height', 0.30).value)
+        self.band_bins = int(p('band_bins', 60).value)       # 0.5 derecelik dilim: 60 = 30 derece
+        self.sus_hist = []
         # Islenen tarama hizi (Hz). Derinlik 15 fps; 7.5 = her 2. kare (islemci payi, 2026-12-17)
         self.min_period = 0.9 / max(float(p('rate_hz', 20.0).value), 0.1)
         self.nbins = int(p('bins', 720).value)
@@ -159,19 +171,14 @@ class OakScan(Node):
             ghost[idx[close]] = True
             ghost &= low > self.ghost_floor
             ob &= ~(close & ghost[idx])
-        ranges = np.full(self.nbins, np.inf, np.float32)
-        if ob.any():
-            oi, orr = idx[ob], r[ob]
-            o = np.lexsort((orr, oi))                       # dilime, sonra mesafeye gore
-            oi, orr = oi[o], orr[o]
-            cnt = np.bincount(oi, minlength=self.nbins)
-            start = np.concatenate(([0], np.cumsum(cnt)[:-1]))
-            has = cnt > 0
-            k = start + np.floor((cnt - 1) * self.pct / 100.0).astype(np.int64)
-            ranges[has] = orr[k[has]]
-            # gurultu esigi: mesafeyle olceklenen en az nokta sayisi
-            need = np.clip(np.ceil(self.hits_1m / np.maximum(ranges, 0.3) ** 2), self.min_hits, 40)
-            ranges[has & (cnt < need)] = np.inf
+        ranges = self.bin_ranges(ob, idx, r)
+        if self.conf_n > 0:
+            sus = self.suspect(ob, hgt, r, idx)
+            if sus.any():
+                solid = self.bin_ranges(ob & ~sus, idx, r)
+                ranges = self.confirm(ranges, solid)
+            else:
+                self.confirm(ranges, ranges)
         ranges[~seen | (ghost & np.isinf(ranges))] = np.nan
         ranges = self.temporal(ranges, msg.header.stamp)
 
@@ -197,7 +204,85 @@ class OakScan(Node):
             'zemin_yanal_deg': round(math.degrees(math.atan(self.plane[2])), 1),
             'zemin_bulundu': self.plane_ok,
             'sahte_dilim': int(ghost.sum()),
+            'supheli_dilim': getattr(self, 'sus_count', 0),
         }
+
+    def bin_ranges(self, ob, idx, r):
+        """Dilim basina saglam yakin mesafe (dusuk yuzdelik, mesafeyle olceklenen en az nokta)."""
+        ranges = np.full(self.nbins, np.inf, np.float32)
+        if ob.any():
+            oi, orr = idx[ob], r[ob]
+            o = np.lexsort((orr, oi))                       # dilime, sonra mesafeye gore
+            oi, orr = oi[o], orr[o]
+            cnt = np.bincount(oi, minlength=self.nbins)
+            start = np.concatenate(([0], np.cumsum(cnt)[:-1]))
+            has = cnt > 0
+            k = start + np.floor((cnt - 1) * self.pct / 100.0).astype(np.int64)
+            ranges[has] = orr[k[has]]
+            # gurultu esigi: mesafeyle olceklenen en az nokta sayisi
+            need = np.clip(np.ceil(self.hits_1m / np.maximum(ranges, 0.3) ** 2), self.min_hits, 40)
+            ranges[has & (cnt < need)] = np.inf
+        return ranges
+
+    def suspect(self, ob, hgt, r, idx):
+        """Dogrulama isteyen noktalar: alti bos ince serit + gorusu kaplayan alcak bant."""
+        if not ob.any():
+            return ob
+        rc = np.minimum((r / 0.25).astype(np.int32), 63)
+
+        def count(m):
+            return np.bincount(idx[m] * 64 + rc[m], minlength=self.nbins * 64).reshape(self.nbins, 64)
+
+        def spread(g, nb, nr):                               # komsu dilim / mesafe hucreleri toplami
+            g = sum(np.roll(g, k, axis=0) for k in range(-nb, nb + 1))
+            q = np.pad(g, ((0, 0), (nr, nr)))
+            return sum(q[:, nr + k:nr + k + 64] for k in range(-nr, nr + 1))
+        high = ob & (hgt > self.float_h)
+        low = ob & ~high
+        cols = max(self.K[0] / self.step * 2 * math.pi / self.nbins, 1.0)   # dilim basina piksel sutunu
+        sus = high & (spread(count(low), 3, 2)[idx, rc] < 3) & \
+            (spread(count(high), 0, 1)[idx, rc] < self.float_rows * cols)
+        # Alcak bant: bu dilimde ayni mesafede band_h ustunde hic nokta yok
+        flat = ob & (hgt < self.band_h)
+        flat &= spread(count(ob & (hgt >= self.band_h)), 1, 2)[idx, rc] == 0
+        if np.count_nonzero(np.bincount(idx[flat], minlength=self.nbins)) >= self.band_bins:
+            sus |= flat
+        return sus
+
+    def confirm(self, full, solid):
+        """Supheli dilimler odom'da yerinde kaliyorsa engel; degilse kesin noktalarin mesafesi kullanilir."""
+        q = np.flatnonzero(np.isfinite(full) & (full < solid - 0.3))
+        pose = self.pose_now()
+        if pose is None:                                     # konum yoksa guvenli taraf: hepsi engel
+            return full
+        a = -math.pi + (q + 0.5) * 2 * math.pi / self.nbins + pose[2]
+        pts = np.stack([pose[0] + full[q] * np.cos(a), pose[1] + full[q] * np.sin(a)], 1)
+        out = full.copy()
+        if q.size:
+            n = np.zeros(q.size, np.int32)
+            for h in self.sus_hist:
+                if len(h):
+                    n += np.hypot(pts[:, None, 0] - h[None, :, 0], pts[:, None, 1] - h[None, :, 1]).min(1) < self.conf_tol
+            bad = q[n < self.conf_k]
+            out[bad] = solid[bad]
+            self.sus_count = int(bad.size)
+        else:
+            self.sus_count = 0
+        # gecmise butun engeller girer: once kesin gorulup sonra supheliye dusen gercek cisim hemen taninsin
+        b = np.flatnonzero(np.isfinite(full))
+        a = -math.pi + (b + 0.5) * 2 * math.pi / self.nbins + pose[2]
+        self.sus_hist.append(np.stack([pose[0] + full[b] * np.cos(a), pose[1] + full[b] * np.sin(a)], 1))
+        self.sus_hist = self.sus_hist[-self.conf_n:]
+        return out
+
+    def pose_now(self):
+        try:
+            tr = self.tf_buf.lookup_transform(self.odom_frame, self.base_frame, rclpy.time.Time()).transform
+        except Exception:
+            return None
+        q = tr.rotation
+        return (tr.translation.x, tr.translation.y,
+                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
 
     def fit_ground(self, x, y, z):
         """RANSAC zemin duzlemi; kabul edilmezse varsayilana (duz, ground_z) yavasca doner."""

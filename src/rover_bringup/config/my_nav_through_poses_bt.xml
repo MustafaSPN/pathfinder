@@ -15,7 +15,7 @@
   <BehaviorTree ID="MainTree">
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
-        <RateController hz="1.0">
+        <RateController hz="2.0">
           <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
             <!-- 2026-12-18: gecilen nokta her saniye silinir (eskiden yalniz yeniden planlarken: nokta cok
                  geride kaldiysa silinmiyor, plan oraya geri donuyordu). Liste degisince yeniden planlanir. -->
@@ -27,6 +27,8 @@
                     <GlobalUpdatedGoal/>
                   </Inverter>
                   <IsPathValid path="{path}"/>
+                  <!-- rover_bt: yoldan sapinca eski yola donmek yerine oradan yeniden planla (2026-12-19) -->
+                  <YoldaMi path="{path}" max_dist="0.5" max_yaw="0.7" min_sure="2.0"/>
                 </ReactiveSequence>
                 <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
               </Fallback>
