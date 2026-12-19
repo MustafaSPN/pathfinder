@@ -172,6 +172,14 @@ def generate_launch_description():
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
                 remappings=remappings),
+            # Yon degisiminden once yavaslama (/speed_limit), 2026-12-19
+            Node(
+                package='rover_bringup',
+                executable='donus_yavaslat',
+                name='donus_yavaslat',
+                output='screen',
+                respawn=True,
+                respawn_delay=2.0),
             Node(
                 package='nav2_lifecycle_manager',
                 executable='lifecycle_manager',
