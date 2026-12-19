@@ -263,7 +263,8 @@ planner_server:
       analytic_expansion_max_length: 8.0   # >= 4 x donus yaricapi olmali; 3'te gereksiz ileri/geri (2026-12-18)
       minimum_turning_radius: 2.0          # arac tam kilitte ~1.6 m donebiliyor (kilavuz + RTK olcumu); 1.6'da pay yoktu (2026-12-18)
       reverse_penalty: 2.0                 # 5'te geri manevra yerine buyuk ileri donguler (25-33 m yol), RPP ile 2 (2026-12-18)
-      change_penalty: 0.2                  # donus yonu (sag<->sol) degisim cezasi
+      change_penalty: 4.0                  # donus yonu degisim cezasi (ondalikli yazilmali). 0.2'de kisa ileri-geri zikzak: 155 saha
+                                           # isteginde yon degisimi 142 -> 59, yol +%1 (2026-12-19)
       non_straight_penalty: 1.2
       cost_penalty: 3.0                    # 2'de planlar duvar dibinden geciyordu (2026-12-17)
       retrospective_penalty: 0.015
