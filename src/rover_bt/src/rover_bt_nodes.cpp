@@ -582,8 +582,40 @@ private:
   std::shared_ptr<tf2_ros::Buffer> tf_;
 };
 
+/// Yol tikaninca geri gitmeden once bir kez yerinden yeni rota denensin mi? Son denemeden beri arac 0.5 m
+/// ilerlemediyse ya da sure dolmadiysa FAILURE: ayni yerde yine tikandi, geri git.
+class IlkTikanma : public BT::ConditionNode
+{
+public:
+  IlkTikanma(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::ConditionNode(n, c), node_(c.blackboard->get<rclcpp::Node::SharedPtr>("node"))
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+  }
+  static BT::PortsList providedPorts() {return {BT::InputPort<double>("sure", 8.0, "iki deneme arasi en az, s")};}
+  BT::NodeStatus tick() override
+  {
+    double sure = 8.0;
+    getInput("sure", sure);
+    geometry_msgs::msg::PoseStamped p;
+    if (!nav2_util::getCurrentPose(p, *tf_, "odom", "base_link", 0.1)) {return BT::NodeStatus::FAILURE;}
+    const double t = node_->now().seconds(), x = p.pose.position.x, y = p.pose.position.y;
+    if (var_ && (t - t_ < sure || std::hypot(x - x_, y - y_) < 0.5)) {return BT::NodeStatus::FAILURE;}
+    var_ = true; t_ = t; x_ = x; y_ = y;
+    RCLCPP_INFO(node_->get_logger(), "tikandi: geri gitmeden yeni rota deneniyor");
+    return BT::NodeStatus::SUCCESS;
+  }
+
+private:
+  rclcpp::Node::SharedPtr node_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  bool var_{false};
+  double t_{0.0}, x_{0.0}, y_{0.0};
+};
+
 BT_REGISTER_NODES(factory)
 {
+  factory.registerNodeType<IlkTikanma>("IlkTikanma");
   factory.registerNodeType<YolAcik>("YolAcik");
   factory.registerNodeType<KapaliAc>("KapaliAc");
   factory.registerBuilder<GuvenliSur>("GeriKac", [](const std::string & n, const BT::NodeConfiguration & c) {

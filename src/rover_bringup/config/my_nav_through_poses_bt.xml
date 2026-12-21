@@ -47,23 +47,33 @@
             </Sequence>
           </RecoveryNode>
         </RateController>
-        <RecoveryNode number_of_retries="3" name="FollowPath">
+        <RecoveryNode number_of_retries="6" name="FollowPath">
           <FollowPath path="{path}" controller_id="FollowPath"/>
-          <Sequence name="ReplanAfterFollowFail">
-            <!-- 2026-12-18: engel onunde plan 30 cm geri veriyor, yetmiyordu. Once en cok 0.9 m geri; haritadaki
-                 engele varmadan durur (arkada sensor yok), geri gidemese de yeniden planlanir. -->
-            <!-- rover_bt 2026-12-21: BackUp kayip engele 17 cm'ye giriyor, plan cizilemiyordu; GeriKac 18 cm'de kalir -->
-            <ForceSuccess><GeriKac mesafe="0.9" hiz="0.8"/></ForceSuccess>
-            <ForceSuccess><SinirdanCik mesafe="1.2" hiz="0.5"/></ForceSuccess>
-            <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
-            <Sequence>
-              <RecoveryNode number_of_retries="2" name="ReplanAfterFollowFail-Plan">
-                <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
-                <KapaliAc/>
-              </RecoveryNode>
+          <Fallback name="OnceYeniRota">
+            <!-- rover_bt 2026-12-21: 1 s tikaninca onu acikken de 0.9 m geri gidiyordu. Once yerinden yeni rota; ilk 2 m'si
+                 aciksa geri gitmeden surer. 8 s ya da 0.5 m icinde yine tikanirsa asagidaki geri kacis calisir. -->
+            <Sequence name="GeriGitmeden">
+              <IlkTikanma sure="8.0"/>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
               <YolTemizle path="{path}"/>
+              <YolAcik path="{path}" mesafe="2.0" pay="0.08" kapat="0.0"/>
             </Sequence>
-          </Sequence>
+            <Sequence name="ReplanAfterFollowFail">
+              <!-- 2026-12-18: engel onunde plan 30 cm geri veriyor, yetmiyordu. Once en cok 0.9 m geri; haritadaki
+                   engele varmadan durur (arkada sensor yok), geri gidemese de yeniden planlanir. -->
+              <!-- rover_bt 2026-12-21: BackUp kayip engele 17 cm'ye giriyor, plan cizilemiyordu; GeriKac 18 cm'de kalir -->
+              <ForceSuccess><GeriKac mesafe="0.9" hiz="0.8"/></ForceSuccess>
+              <ForceSuccess><SinirdanCik mesafe="1.2" hiz="0.5"/></ForceSuccess>
+              <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+              <Sequence>
+                <RecoveryNode number_of_retries="2" name="ReplanAfterFollowFail-Plan">
+                  <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+                  <KapaliAc/>
+                </RecoveryNode>
+                <YolTemizle path="{path}"/>
+              </Sequence>
+            </Sequence>
+          </Fallback>
         </RecoveryNode>
       </PipelineSequence>
       <ReactiveFallback name="RecoveryFallback">

@@ -298,7 +298,7 @@ global_costmap:
       rolling_window: false
       always_send_full_costmap: true
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
-      footprint_padding: 0.18     # plan engelden 18 cm uzak gecsin, surus denetimi (yerel) 8 cm; sahada 9 cm kalmisti (2026-12-18)
+      footprint_padding: 0.10     # plan engelden en az 10 cm (20 cm hucreyle dar yer ~1.4 m); 0.18de ~1.5 m istiyordu (kullanici, 2026-12-21)
       # Kayitli saha haritasi (geo_map) + OAK derinlik engelleri (oak_scan) + sisirme (2026-12-17)
       plugins: ["static_layer", "obstacle_layer", "kapali_layer", "inflation_layer"]
 
@@ -339,7 +339,7 @@ global_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"
         # Smac Hybrid footprint carpisma denetimi icin >= cevrel yaricap
         # (padding 0.18 ile hypot(0.95, 0.50) = 1.07). Yavas azalan maliyet: yer varsa rota engelden en az
-        # ~50 cm uzak durur, dar yerde 18 cm'ye (footprint_padding) kadar iner (2026-12-19)
+        # ~50 cm uzak durur, dar yerde 10 cm-ye (footprint_padding) kadar iner (2026-12-19)
         inflation_radius: 1.1
         cost_scaling_factor: 0.7
 
