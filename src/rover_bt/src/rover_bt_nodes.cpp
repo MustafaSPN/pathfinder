@@ -258,9 +258,43 @@ public:
     }
     return n;
   }
+  /// Govdenin (on/arka/yan, paysiz) en yakin bolgeye uzakligi, m; icindeyse 0
+  double uzak(double x, double y, double h) const
+  {
+    const double c = std::cos(h), s = std::sin(h);
+    Cokgen g;
+    for (const auto & k : Cokgen{{-0.17, -0.32}, {0.77, -0.32}, {0.77, 0.32}, {-0.17, 0.32}}) {
+      g.push_back({x + c * k.first - s * k.second, y + s * k.first + c * k.second});
+    }
+    double en = 1e9;
+    for (const auto & k : c_) {
+      if (icinde(k, g[0].first, g[0].second) || icinde(g, k[0].first, k[0].second)) {return 0.0;}
+      for (size_t i = 0; i < k.size(); ++i) {
+        for (size_t j = 0; j < 4; ++j) {en = std::min(en, parca(k[i], k[(i + 1) % k.size()], g[j], g[(j + 1) % 4]));}
+      }
+    }
+    return en;
+  }
 
 private:
-  using Cokgen = std::vector<std::pair<double, double>>;
+  using Nokta = std::pair<double, double>;
+  using Cokgen = std::vector<Nokta>;
+  static double yon(const Nokta & a, const Nokta & b, const Nokta & p)
+  {
+    return (b.first - a.first) * (p.second - a.second) - (b.second - a.second) * (p.first - a.first);
+  }
+  static double nokta(const Nokta & p, const Nokta & a, const Nokta & b)
+  {
+    const double dx = b.first - a.first, dy = b.second - a.second, l = dx * dx + dy * dy;
+    const double f = l < 1e-12 ? 0.0 : std::clamp(((p.first - a.first) * dx + (p.second - a.second) * dy) / l, 0.0, 1.0);
+    return std::hypot(p.first - a.first - f * dx, p.second - a.second - f * dy);
+  }
+  /// Iki dogru parcasinin uzakligi; kesisiyorsa 0
+  static double parca(const Nokta & a, const Nokta & b, const Nokta & c, const Nokta & e)
+  {
+    if (yon(a, b, c) * yon(a, b, e) < 0.0 && yon(c, e, a) * yon(c, e, b) < 0.0) {return 0.0;}
+    return std::min({nokta(a, c, e), nokta(b, c, e), nokta(c, a, b), nokta(e, a, b)});
+  }
   static bool icinde(const Cokgen & k, double x, double y)
   {
     bool ic = false;
@@ -473,7 +507,8 @@ public:
     const auto uc = [&](double s, double pay) {
         return harita_.kutu(x + s * std::cos(h), y + s * std::sin(h), h, s < 0 ? -0.17 - pay : 0.77, s < 0 ? -0.17 : 0.77 + pay, 0.36);
       };
-    // Girilmez bolge: hareket govdeyi bolgeye (daha fazla) sokmaz. Konum map'te bulunamazsa bolge varken kipirdama
+    // Girilmez bolge: plan bolgeye BOLGE_PAY'dan yakinken cizilemiyor (buyutulmus hucre + 18 cm). Hareket govdeyi bu
+    // paydan iceri sokmaz; zaten icerideyse daha da yaklastirmaz. Konum map'te bulunamazsa bolge varken kipirdama
     geometry_msgs::msg::PoseStamped pm;
     const bool bolge_var = bolge_.var();
     if (bolge_var && !nav2_util::getCurrentPose(pm, *tf_, "map", "base_link", 0.1)) {
@@ -482,9 +517,16 @@ public:
     }
     const double mx = pm.pose.position.x, my = pm.pose.position.y, mh = bolge_var ? yaw(pm.pose) : 0.0;
     const auto bolgede = [&](double s) {return bolge_var ? bolge_.say(mx + s * std::cos(mh), my + s * std::sin(mh), mh) : 0;};
+    const auto uzak = [&](double s) {return bolge_var ? bolge_.uzak(mx + s * std::cos(mh), my + s * std::sin(mh), mh) : 1e9;};
     const int simdi = bolgede(0.0);
+    const double uz0 = uzak(0.0);
+    const auto bolge_olur = [&](double s) {
+        const double u = uzak(s);
+        return u >= BOLGE_PAY || (u >= uz0 - 0.005 && bolgede(s) <= simdi);
+      };
+    const bool kenarda = uz0 < BOLGE_PAY;
     bool engelledi = false;
-    if (cik_ && !dolu(0.0, 0.24)) {return;}           // sinirda degil, sorun baska
+    if (cik_ && !kenarda && !dolu(0.0, 0.24)) {return;}           // sinirda degil, sorun baska
     // Planin 18 cm'si 20 cm'lik hucrelerde: once rahat pay. Komut bittikten sonra ~0.45 s'lik yol daha kayiyor.
     double iyi = 0.0;
     const auto ara = [&](int yon, double pay, bool yalniz_uc) {
@@ -493,7 +535,13 @@ public:
           bool ok = true;
           for (double k = 0.0; ok && k <= 0.45 * hizi(s, v) + 0.05; k += 0.05) {
             ok = yalniz_uc ? !uc(yon * (s + k), pay) : !dolu(yon * (s + k), pay);
-            if (ok && bolgede(yon * (s + k)) > simdi) {ok = false; engelledi = true;}
+            if (ok && !bolge_olur(yon * (s + k))) {ok = false; engelledi = true;}
+          }
+          if (ok && cik_ && kenarda) {                // bolgeden uzaklastiran en kisa hareket, paya varinca dur
+            const double u = uzak(yon * s);
+            if (u >= std::max(uz0, uzak(b)) + 0.02 || bolgede(yon * s) < bolgede(b)) {b = yon * s;}
+            if (u >= BOLGE_PAY + 0.02) {break;}
+            continue;
           }
           if (ok) {b = yon * s;}
           if (ok && cik_) {break;}
@@ -504,7 +552,10 @@ public:
       iyi = ara(-1, pay, false);
       if (cik_) {
         const double ileri = ara(1, pay, false);
-        if (ileri != 0.0 && (iyi == 0.0 || ileri <= -iyi)) {iyi = ileri;}
+        const double ui = std::min(uzak(ileri), BOLGE_PAY), ug = std::min(uzak(iyi), BOLGE_PAY);
+        if (ileri != 0.0 && (iyi == 0.0 || (kenarda && ui > ug + 0.05) || (!(kenarda && ug > ui + 0.05) && ileri <= -iyi))) {
+          iyi = ileri;
+        }
       }
       if (iyi != 0.0) {break;}
     }
@@ -523,6 +574,7 @@ public:
   }
 
 private:
+  static constexpr double BOLGE_PAY = 0.60;
   static double hizi(double s, double v) {return s < 0.5 ? std::min(v, 0.5) : v;}
   bool cik_;
   YerelHarita harita_;
