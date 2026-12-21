@@ -256,7 +256,7 @@ planner_server:
       allow_unknown: true                  # harita disi alan serbest (eskisi gibi)
       max_iterations: 1000000
       max_on_approach_iterations: 1000
-      max_planning_time: 2.0               # s (Pi 5)
+      max_planning_time: 4.0               # s; 130 m ayak Pi 5te 2.7 s suruyor, 2de hep dusuyordu (2026-12-21)
       motion_model_for_search: "REEDS_SHEPP"  # ileri + geri; yalniz ileri icin "DUBIN"
       angle_quantization_bins: 72
       analytic_expansion_ratio: 3.5
