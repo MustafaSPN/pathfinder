@@ -1079,7 +1079,14 @@ class WebBridgeNode(Node):
     # yalniz plan hesaplanir (gorev gonderilirken birkac saniye).
     REVERSE_WEIGHT = 2.0   # nav2_params GridBased.reverse_penalty ile ayni
 
-    async def _plan_cost(self, start, goal):
+    YON_ARAMA_S = 8.0      # gorev oncesi varis yonu aramasinin toplam suresi (2026-12-21: uzun ayaklarda 26-42 s suruyordu)
+
+    async def _plan_cost(self, start, goal, bitis):
+        """bitis: time.monotonic() siniri; sure dolarsa maliyet sonsuz sayilir."""
+        kalan = bitis - time.monotonic()
+        if kalan <= 0.0:
+            return float('inf'), True
+        gh = None
         g = ComputePathToPose.Goal()
         g.planner_id = 'GridBased'
         g.goal = goal
@@ -1087,11 +1094,13 @@ class WebBridgeNode(Node):
         if start is not None:
             g.start = start
         try:
-            gh = await asyncio.wait_for(wait_future(self._plan_client.send_goal_async(g)), 3.0)
+            gh = await asyncio.wait_for(wait_future(self._plan_client.send_goal_async(g)), min(3.0, kalan))
             if not gh.accepted:
                 return float('inf'), True
-            res = await asyncio.wait_for(wait_future(gh.get_result_async()), 4.0)
+            res = await asyncio.wait_for(wait_future(gh.get_result_async()), max(0.05, min(5.0, bitis - time.monotonic())))
         except asyncio.TimeoutError:
+            if gh is not None:
+                gh.cancel_goal_async()
             return float('inf'), True
         P = [(p.pose.position.x, p.pose.position.y, quat_to_yaw(p.pose.orientation)) for p in res.result.path.poses]
         if len(P) < 2:
@@ -1116,20 +1125,25 @@ class WebBridgeNode(Node):
         """poses: dogal yonlu hedefler. Ilk ayak aracin su anki konumundan planlanir."""
         if not poses or not self._plan_client.wait_for_server(timeout_sec=1.0):
             return poses
-        out, prev = [], None
+        out, prev, bas = [], None, time.monotonic()
+        son = bas + self.YON_ARAMA_S
         for i, nat in enumerate(poses):
+            simdi = time.monotonic()        # kalan sure kalan noktalara esit bolunur; artan sonrakine kalir
+            bitis = simdi + max(0.0, son - simdi) / (len(poses) - i)
             x, y = nat.pose.position.x, nat.pose.position.y
             nat_yaw = quat_to_yaw(nat.pose.orientation)
             nxt = poses[i + 1] if i + 1 < len(poses) else None
-            cost, _ = await self._plan_cost(prev, nat)
+            cost, _ = await self._plan_cost(prev, nat, bitis)
             best_pose = nat
             if True:   # 2026-12-17: dolambac da (geri gitmesiz) olabildigi icin her zaman ara
-                best = cost + (await self._plan_cost(nat, nxt))[0] if nxt is not None else cost
-                for k in range(1, 8):
+                best = cost + (await self._plan_cost(nat, nxt, bitis))[0] if nxt is not None else cost
+                for k in (4, 2, 6, 1, 7, 3, 5):      # once en farkli yonler: sure yarida dolabilir
+                    if time.monotonic() >= bitis:
+                        break
                     cand = self._make_pose(x, y, nat_yaw + k * math.pi / 4.0)
-                    c = (await self._plan_cost(prev, cand))[0]
+                    c = (await self._plan_cost(prev, cand, bitis))[0]
                     if nxt is not None and c < float('inf'):
-                        c += (await self._plan_cost(cand, nxt))[0]
+                        c += (await self._plan_cost(cand, nxt, bitis))[0]
                     if c < best:
                         best, best_pose = c, cand
                 if best_pose is not nat:
@@ -1138,6 +1152,7 @@ class WebBridgeNode(Node):
                         f"{math.degrees(quat_to_yaw(best_pose.pose.orientation)):.0f} deg (daha az manevra)")
             out.append(best_pose)
             prev = best_pose
+        self.get_logger().info(f"varis yonu aramasi: {time.monotonic() - bas:.1f} s, {len(poses)} nokta")
         return out
 
     def _on_bolge(self, m):
