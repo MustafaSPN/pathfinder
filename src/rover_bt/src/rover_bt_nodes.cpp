@@ -8,6 +8,10 @@
 //  YolAcik (2026-12-19): IsPathValid yerine. Yolun yalniz onundeki 'mesafe' metresine, yerel haritada ve plandan
 //            daha kucuk payla bakar. Cizim ve denetim ayni 18 cm payi kullaninca yeni rota 0.6 s sonra
 //            reddediliyordu (16 rotanin 14'u); ustelik engel 11-15 m ileride, o anki manevra bosuna bozuluyordu.
+//            2026-12-21: ayni yerde ikinci retten sonra orasi 'kapat' saniye kapatilir (/kapali_yer -> KapaliLayer).
+//  KapaliAc (2026-12-21): baska yol yoksa kapatilan yeri geri acar.
+//  GeriKac / SinirdanCik (2026-12-21): kaymayi da hesaba katarak planin 18 cm sinirini asmadan geri kac / sinirda
+//            kaldiysa en yakin acik yone cik. Eski BackUp 0.9 m + 0.35 m kayiyor, engele 17 cm kala plan cizilemiyordu.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -17,8 +21,11 @@
 
 #include "behaviortree_cpp_v3/action_node.h"
 #include "behaviortree_cpp_v3/bt_factory.h"
+#include "nav2_behavior_tree/bt_action_node.hpp"
+#include "nav2_msgs/action/drive_on_heading.hpp"
 #include "nav2_util/odometry_utils.hpp"
 #include "nav2_util/robot_utils.hpp"
+#include "geometry_msgs/msg/point_stamped.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "nav2_msgs/msg/costmap.hpp"
@@ -163,45 +170,109 @@ public:
   }
 };
 
-class YolAcik : public BT::ConditionNode
+/// Yerel haritayi (local_costmap/costmap_raw) dinler, govde carpisma denetimi yapar
+class YerelHarita
 {
 public:
-  YolAcik(const std::string & n, const BT::NodeConfiguration & c)
-  : BT::ConditionNode(n, c)
+  explicit YerelHarita(rclcpp::Node::SharedPtr node)
+  : node_(node)
   {
-    node_ = c.blackboard->get<rclcpp::Node::SharedPtr>("node");
-    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
     grup_ = node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false);
     exec_.add_callback_group(grup_, node_->get_node_base_interface());
     rclcpp::SubscriptionOptions o;
     o.callback_group = grup_;
     sub_ = node_->create_subscription<nav2_msgs::msg::Costmap>("local_costmap/costmap_raw",
         rclcpp::QoS(1).transient_local().reliable(),
-        [this](nav2_msgs::msg::Costmap::SharedPtr m) {harita_ = m;}, o);
+        [this](nav2_msgs::msg::Costmap::SharedPtr m) {m_ = m;}, o);
+  }
+  /// Taze harita var mi
+  bool guncel()
+  {
+    exec_.spin_some();
+    return m_ && (node_->now() - rclcpp::Time(m_->header.stamp)).seconds() <= 2.0;
+  }
+  const std::string & cerceve() const {return m_->header.frame_id;}
+  /// Govde + pay dikdortgeninin icinde engel hucresi var mi (yerel harita disi: bilinmiyor = bos)
+  bool carpar(double x, double y, double h, double pay) const
+  {
+    return kutu(x, y, h, -0.17 - pay, 0.77 + pay, 0.32 + pay);
+  }
+  /// Arac cercevesinde x0..x1, -y1..y1 kutusunda engel hucresi var mi
+  bool kutu(double x, double y, double h, double x0, double x1, double y1) const
+  {
+    const auto & m = m_->metadata;
+    const double c = std::cos(h), s = std::sin(h), adim = m.resolution * 0.5;
+    for (double a = x0; a <= x1 + 1e-6; a += adim) {
+      for (double b = -y1; b <= y1 + 1e-6; b += adim) {
+        const double gx = (x + c * a - s * b - m.origin.position.x) / m.resolution;
+        const double gy = (y + s * a + c * b - m.origin.position.y) / m.resolution;
+        if (gx < 0 || gy < 0 || gx >= m.size_x || gy >= m.size_y) {continue;}
+        if (m_->data[static_cast<size_t>(gy) * m.size_x + static_cast<size_t>(gx)] == 254) {return true;}
+      }
+    }
+    return false;
+  }
+
+private:
+  rclcpp::Node::SharedPtr node_;
+  rclcpp::CallbackGroup::SharedPtr grup_;
+  rclcpp::executors::SingleThreadedExecutor exec_;
+  rclcpp::Subscription<nav2_msgs::msg::Costmap>::SharedPtr sub_;
+  nav2_msgs::msg::Costmap::SharedPtr m_;
+};
+
+/// Kapatmanin bitis zamani ve birakma zamani agacin ortak hafizasinda (s)
+static double oku(const BT::NodeConfiguration & c, const std::string & ad)
+{
+  double d = 0.0;
+  return c.blackboard->get<double>(ad, d) ? d : 0.0;
+}
+static void kapaliYayinla(rclcpp::Publisher<geometry_msgs::msg::PointStamped> & p, const rclcpp::Time & t,
+  const std::string & cerceve, double x, double y, double sure)
+{
+  geometry_msgs::msg::PointStamped m;
+  m.header.stamp = t; m.header.frame_id = cerceve;
+  m.point.x = x; m.point.y = y; m.point.z = sure;
+  p.publish(m);
+}
+
+class YolAcik : public BT::ConditionNode
+{
+public:
+  YolAcik(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::ConditionNode(n, c), node_(c.blackboard->get<rclcpp::Node::SharedPtr>("node")), harita_(node_)
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+    pub_ = node_->create_publisher<geometry_msgs::msg::PointStamped>("/kapali_yer", rclcpp::QoS(5).reliable());
   }
   static BT::PortsList providedPorts()
   {
     return {BT::InputPort<Path>("path"), BT::InputPort<double>("mesafe", 5.0, "yol boyunca, m"),
-      BT::InputPort<double>("pay", 0.08, "govde cevresine pay, m")};
+      BT::InputPort<double>("pay", 0.08, "govde cevresine pay, m"),
+      BT::InputPort<double>("kapat", 10.0, "ust uste reddedilen yer kac s kapansin, 0 = hic")};
   }
   BT::NodeStatus tick() override
   {
-    exec_.spin_some();
     Path path;
     if (!getInput("path", path) || path.poses.empty()) {return BT::NodeStatus::FAILURE;}
     geometry_msgs::msg::PoseStamped p;
     geometry_msgs::msg::TransformStamped tr;
     // Harita yoksa ya da eskiyse rotayi bozma: takipcinin kendi carpisma denetimi surer.
-    if (!harita_ || (node_->now() - rclcpp::Time(harita_->header.stamp)).seconds() > 2.0 ||
+    if (!harita_.guncel() ||
       !nav2_util::getCurrentPose(p, *tf_, path.header.frame_id, "base_link", 0.1))
     {
       RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 5000, "YolAcik: yerel harita ya da konum yok");
       return BT::NodeStatus::SUCCESS;
     }
     try {
-      tr = tf_->lookupTransform(harita_->header.frame_id, path.header.frame_id, tf2::TimePointZero);
+      tr = tf_->lookupTransform(harita_.cerceve(), path.header.frame_id, tf2::TimePointZero);
     } catch (const tf2::TransformException &) {
       return BT::NodeStatus::SUCCESS;
+    }
+    if (bekle_ > 0.0) {                     // yer yeni kapandi: planlayici haritasina islensin (2 Hz), sonra planla
+      if (node_->now().seconds() < bekle_) {return BT::NodeStatus::SUCCESS;}
+      bekle_ = 0.0;
+      return BT::NodeStatus::FAILURE;
     }
     double mesafe = 5.0, pay = 0.08;
     getInput("mesafe", mesafe); getInput("pay", pay);
@@ -225,11 +296,11 @@ public:
       // noktalar ~0.35 m arali: aradaki yarim adima da bak
       for (int y = i > k ? 0 : 1; y < 2; ++y) {
         const double gx = q.position.x - (y ? 0.0 : bx / 2), gy = q.position.y - (y ? 0.0 : by / 2);
-        if (carpar(tc * gx - ts * gy + tr.transform.translation.x,
+        if (harita_.carpar(tc * gx - ts * gy + tr.transform.translation.x,
           ts * gx + tc * gy + tr.transform.translation.y, yaw(q) + ty, pay))
         {
           RCLCPP_INFO(node_->get_logger(), "yeniden plan: %.1f m ileride yol kapali", yol);
-          return BT::NodeStatus::FAILURE;
+          return ret(path, q) ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
         }
       }
     }
@@ -237,33 +308,168 @@ public:
   }
 
 private:
-  /// Govde + pay dikdortgeninin icinde engel hucresi var mi (yerel harita disi: bilinmiyor = bos)
-  bool carpar(double x, double y, double h, double pay) const
+  struct Ret {double x, y, t; int n; bool kapandi;};
+  /// Reddi kaydeder; ayni yer (1 m) 30 s icinde ikinci kez reddedildiyse kapatir -> true. Kapanmis yere tek ret yeter.
+  bool ret(const Path & path, const geometry_msgs::msg::Pose & q)
   {
-    const auto & m = harita_->metadata;
-    const double c = std::cos(h), s = std::sin(h), adim = m.resolution * 0.5;
-    const double x0 = -0.17 - pay, x1 = 0.77 + pay, y1 = 0.32 + pay;
-    for (double a = x0; a <= x1 + 1e-6; a += adim) {
-      for (double b = -y1; b <= y1 + 1e-6; b += adim) {
-        const double gx = (x + c * a - s * b - m.origin.position.x) / m.resolution;
-        const double gy = (y + s * a + c * b - m.origin.position.y) / m.resolution;
-        if (gx < 0 || gy < 0 || gx >= m.size_x || gy >= m.size_y) {continue;}
-        if (harita_->data[static_cast<size_t>(gy) * m.size_x + static_cast<size_t>(gx)] == 254) {return true;}
-      }
+    double kapat = 10.0;
+    getInput("kapat", kapat);
+    const rclcpp::Time st = path.header.stamp;
+    if (kapat <= 0.0 || st == son_) {return false;}   // plan cizilemediyse eski yol yeniden sayilmasin
+    son_ = st;
+    const double t = node_->now().seconds(), x = q.position.x + 0.3 * std::cos(yaw(q)), y = q.position.y + 0.3 * std::sin(yaw(q));
+    ret_.erase(std::remove_if(ret_.begin(), ret_.end(), [&](const Ret & e) {return t - e.t > 30.0;}), ret_.end());
+    auto e = std::find_if(ret_.begin(), ret_.end(), [&](const Ret & o) {return std::hypot(o.x - x, o.y - y) < 1.0;});
+    if (e == ret_.end()) {
+      ret_.push_back({x, y, t, 1, false});
+      return false;
     }
-    return false;
+    e->x = x; e->y = y; e->t = t; ++e->n;
+    // Baska yol olmadigi icin az once acildiysa yeniden kapatma
+    if ((e->n < 2 && !e->kapandi) || t - oku(config(), "kapali_birakildi") < kapat) {return false;}
+    e->kapandi = true;
+    kapaliYayinla(*pub_, node_->now(), path.header.frame_id, x, y, kapat);
+    config().blackboard->set<double>("kapali_bitis", t + kapat);
+    config().blackboard->set<double>("kapali_x", x);
+    config().blackboard->set<double>("kapali_y", y);
+    bekle_ = t + 0.7;
+    RCLCPP_INFO(node_->get_logger(), "dar yer %.0f s kapali: (%.1f, %.1f), %d. ret", kapat, x, y, e->n);
+    return true;
   }
   rclcpp::Node::SharedPtr node_;
+  YerelHarita harita_;
   std::shared_ptr<tf2_ros::Buffer> tf_;
-  rclcpp::CallbackGroup::SharedPtr grup_;
-  rclcpp::executors::SingleThreadedExecutor exec_;
-  rclcpp::Subscription<nav2_msgs::msg::Costmap>::SharedPtr sub_;
-  nav2_msgs::msg::Costmap::SharedPtr harita_;
+  rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr pub_;
+  std::vector<Ret> ret_;
+  rclcpp::Time son_{0, 0, RCL_ROS_TIME};
+  double bekle_{0.0};
+};
+
+class KapaliAc : public BT::StatefulActionNode
+{
+public:
+  KapaliAc(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::StatefulActionNode(n, c)
+  {
+    node_ = c.blackboard->get<rclcpp::Node::SharedPtr>("node");
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+    pub_ = node_->create_publisher<geometry_msgs::msg::PointStamped>("/kapali_yer", rclcpp::QoS(5).reliable());
+  }
+  static BT::PortsList providedPorts() {return {};}
+  BT::NodeStatus onStart() override
+  {
+    t_ = node_->now().seconds();
+    const double bitis = oku(config(), "kapali_bitis");
+    if (bitis <= t_) {return BT::NodeStatus::SUCCESS;}
+    // Arac kayarken kapali yer govdenin altinda kalmis olabilir: yakindaysa ilk seferde acma, harita guncellenince yeniden dene
+    geometry_msgs::msg::PoseStamped p;
+    const bool yakin = nav2_util::getCurrentPose(p, *tf_, "map", "base_link", 0.1) &&
+      std::hypot(p.pose.position.x - oku(config(), "kapali_x"), p.pose.position.y - oku(config(), "kapali_y")) < 1.7;
+    if (yakin && denenen_ != bitis) {
+      denenen_ = bitis;
+      return BT::NodeStatus::RUNNING;
+    }
+    kapaliYayinla(*pub_, node_->now(), "map", 0.0, 0.0, 0.0);
+    config().blackboard->set<double>("kapali_bitis", 0.0);
+    config().blackboard->set<double>("kapali_birakildi", t_);
+    RCLCPP_INFO(node_->get_logger(), "baska yol yok, kapali yer acildi");
+    return BT::NodeStatus::RUNNING;
+  }
+  BT::NodeStatus onRunning() override
+  {
+    return node_->now().seconds() - t_ < 0.7 ? BT::NodeStatus::RUNNING : BT::NodeStatus::SUCCESS;
+  }
+  void onHalted() override {}
+
+private:
+  rclcpp::Node::SharedPtr node_;
+  rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr pub_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  double t_{0.0}, denenen_{0.0};
+};
+
+/// GeriKac: en cok 'mesafe' geri. SinirdanCik: govde plan sinirindaysa en kisa acik yone. Surus drive_on_heading'de.
+class GuvenliSur : public nav2_behavior_tree::BtActionNode<nav2_msgs::action::DriveOnHeading>
+{
+public:
+  GuvenliSur(const std::string & n, const BT::NodeConfiguration & c, bool cik)
+  : BtActionNode(n, "drive_on_heading", c), cik_(cik), harita_(node_)
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+  }
+  static BT::PortsList providedPorts()
+  {
+    return providedBasicPorts({BT::InputPort<double>("mesafe", 0.9, "en cok, m"), BT::InputPort<double>("hiz", 0.8, "m/s")});
+  }
+  void on_tick() override
+  {
+    should_send_goal_ = false;
+    double en = 0.9, v = 0.8;
+    getInput("mesafe", en); getInput("hiz", v);
+    geometry_msgs::msg::PoseStamped p;
+    if (!harita_.guncel() || !nav2_util::getCurrentPose(p, *tf_, harita_.cerceve(), "base_link", 0.1)) {
+      RCLCPP_WARN(node_->get_logger(), "%s: yerel harita ya da konum yok", name().c_str());
+      return;
+    }
+    const double x = p.pose.position.x, y = p.pose.position.y, h = yaw(p.pose);
+    const auto dolu = [&](double s, double pay) {return harita_.carpar(x + s * std::cos(h), y + s * std::sin(h), h, pay);};
+    // Duz gidiste yeni temas yalniz one gecen kenardan olur; yandaki ya da arkada kalan engel kipirdamayi engellemez
+    const auto uc = [&](double s, double pay) {
+        return harita_.kutu(x + s * std::cos(h), y + s * std::sin(h), h, s < 0 ? -0.17 - pay : 0.77, s < 0 ? -0.17 : 0.77 + pay, 0.36);
+      };
+    if (cik_ && !dolu(0.0, 0.24)) {return;}           // sinirda degil, sorun baska
+    // Planin 18 cm'si 20 cm'lik hucrelerde: once rahat pay. Komut bittikten sonra ~0.45 s'lik yol daha kayiyor.
+    double iyi = 0.0;
+    const auto ara = [&](int yon, double pay, bool yalniz_uc) {
+        double b = 0.0;
+        for (double s = 0.1; s <= en + 1e-6 && !uc(yon * s, 0.10); s += 0.05) {
+          bool ok = true;
+          for (double k = 0.0; ok && k <= 0.45 * hizi(s, v) + 0.05; k += 0.05) {
+            ok = yalniz_uc ? !uc(yon * (s + k), pay) : !dolu(yon * (s + k), pay);
+          }
+          if (ok) {b = yon * s;}
+          if (ok && cik_) {break;}
+        }
+        return b;
+      };
+    for (const double pay : {0.28, 0.24, 0.20}) {
+      iyi = ara(-1, pay, false);
+      if (cik_) {
+        const double ileri = ara(1, pay, false);
+        if (ileri != 0.0 && (iyi == 0.0 || ileri <= -iyi)) {iyi = ileri;}
+      }
+      if (iyi != 0.0) {break;}
+    }
+    // Zaten sinirdaysa: arkasi 28 cm acik kaldikca geri gitmek durumu kotulestirmez
+    if (iyi == 0.0 && !cik_ && dolu(0.0, 0.20)) {iyi = ara(-1, 0.28, true);}
+    if (iyi == 0.0) {
+      RCLCPP_INFO(node_->get_logger(), "%s: guvenli yer yok, yerinde kaliyor", name().c_str());
+      return;
+    }
+    RCLCPP_INFO(node_->get_logger(), "%s: %.2f m %s", name().c_str(), std::fabs(iyi), iyi > 0 ? "ileri" : "geri");
+    goal_.target.x = iyi;
+    goal_.speed = std::copysign(hizi(std::fabs(iyi), v), iyi);
+    goal_.time_allowance = rclcpp::Duration::from_seconds(8.0);
+    should_send_goal_ = true;
+  }
+
+private:
+  static double hizi(double s, double v) {return s < 0.5 ? std::min(v, 0.5) : v;}
+  bool cik_;
+  YerelHarita harita_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
 };
 
 BT_REGISTER_NODES(factory)
 {
   factory.registerNodeType<YolAcik>("YolAcik");
+  factory.registerNodeType<KapaliAc>("KapaliAc");
+  factory.registerBuilder<GuvenliSur>("GeriKac", [](const std::string & n, const BT::NodeConfiguration & c) {
+      return std::make_unique<GuvenliSur>(n, c, false);
+    });
+  factory.registerBuilder<GuvenliSur>("SinirdanCik", [](const std::string & n, const BT::NodeConfiguration & c) {
+      return std::make_unique<GuvenliSur>(n, c, true);
+    });
   factory.registerNodeType<YolTemizle>("YolTemizle");
   factory.registerNodeType<YeniHedef>("YeniHedef");
   factory.registerNodeType<YoldaMi>("YoldaMi");

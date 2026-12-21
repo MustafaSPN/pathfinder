@@ -300,7 +300,12 @@ global_costmap:
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
       footprint_padding: 0.18     # plan engelden 18 cm uzak gecsin, surus denetimi (yerel) 8 cm; sahada 9 cm kalmisti (2026-12-18)
       # Kayitli saha haritasi (geo_map) + OAK derinlik engelleri (oak_scan) + sisirme (2026-12-17)
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "kapali_layer", "inflation_layer"]
+
+      # Ust uste reddedilen dar yeri 10 s kapatir, planlayici baska yol arar (rover_bt, 2026-12-21)
+      kapali_layer:
+        plugin: "rover_bt/KapaliLayer"
+        yaricap: 0.3
 
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -391,10 +396,12 @@ behavior_server:
     global_frame: odom
     robot_base_frame: base_link
     odom_topic: /odometry/local
-    behavior_plugins: ["backup", "wait"]
+    behavior_plugins: ["backup", "drive_on_heading", "wait"]
 
     backup:
       plugin: "nav2_behaviors/BackUp"
+    drive_on_heading:                  # GeriKac / SinirdanCik (rover_bt)
+      plugin: "nav2_behaviors/DriveOnHeading"
     wait:
       plugin: "nav2_behaviors/Wait"
 

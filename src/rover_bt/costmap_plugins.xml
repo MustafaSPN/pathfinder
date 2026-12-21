@@ -1,0 +1,7 @@
+<class_libraries>
+  <library path="rover_kapali_layer">
+    <class name="rover_bt/KapaliLayer" type="rover_bt::KapaliLayer" base_class_type="nav2_costmap_2d::Layer">
+      <description>Ust uste reddedilen dar yeri planlayici icin gecici olarak kapatir</description>
+    </class>
+  </library>
+</class_libraries>

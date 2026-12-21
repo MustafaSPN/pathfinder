@@ -16,7 +16,7 @@
     <RecoveryNode number_of_retries="6" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="2.0">
-          <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
+          <RecoveryNode number_of_retries="2" name="ComputePathThroughPoses">
             <!-- 2026-12-18: gecilen nokta her saniye silinir (eskiden yalniz yeniden planlarken: nokta cok
                  geride kaldiysa silinmiyor, plan oraya geri donuyordu).
                  2026-12-19: nokta gecilince yeniden planlanmaz (YeniHedef), eldeki yol sonrakilerden geciyor;
@@ -29,7 +29,7 @@
                     <YeniHedef goals="{goals}"/>
                   </Inverter>
                   <!-- rover_bt: yolun yalniz onundeki 5 m'sine, 8 cm payla bakar; uzaktaki sorun manevrayi bozmaz (2026-12-19) -->
-                  <YolAcik path="{path}" mesafe="5.0" pay="0.08"/>
+                  <YolAcik path="{path}" mesafe="5.0" pay="0.08" kapat="10.0"/>
                   <!-- rover_bt: yoldan sapinca eski yola donmek yerine oradan yeniden planla (2026-12-19) -->
                   <YoldaMi path="{path}" max_dist="0.5" max_yaw="0.7" min_sure="2.0"/>
                 </ReactiveSequence>
@@ -40,7 +40,11 @@
                 </Sequence>
               </Fallback>
             </ReactiveSequence>
-            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+            <Sequence>
+              <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+              <!-- rover_bt: gecici kapatilan dar yer tek yolsa geri ac (2026-12-21) -->
+              <KapaliAc/>
+            </Sequence>
           </RecoveryNode>
         </RateController>
         <RecoveryNode number_of_retries="3" name="FollowPath">
@@ -48,10 +52,15 @@
           <Sequence name="ReplanAfterFollowFail">
             <!-- 2026-12-18: engel onunde plan 30 cm geri veriyor, yetmiyordu. Once en cok 0.9 m geri; haritadaki
                  engele varmadan durur (arkada sensor yok), geri gidemese de yeniden planlanir. -->
-            <ForceSuccess><BackUp backup_dist="0.9" backup_speed="0.8"/></ForceSuccess>
+            <!-- rover_bt 2026-12-21: BackUp kayip engele 17 cm'ye giriyor, plan cizilemiyordu; GeriKac 18 cm'de kalir -->
+            <ForceSuccess><GeriKac mesafe="0.9" hiz="0.8"/></ForceSuccess>
+            <ForceSuccess><SinirdanCik mesafe="1.2" hiz="0.5"/></ForceSuccess>
             <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
             <Sequence>
-              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              <RecoveryNode number_of_retries="2" name="ReplanAfterFollowFail-Plan">
+                <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+                <KapaliAc/>
+              </RecoveryNode>
               <YolTemizle path="{path}"/>
             </Sequence>
           </Sequence>
@@ -60,12 +69,13 @@
       <ReactiveFallback name="RecoveryFallback">
         <GoalUpdated/>
         <RoundRobin name="RecoveryActions">
+          <SinirdanCik mesafe="1.2" hiz="0.5"/>
           <Sequence name="ClearingActions">
             <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
             <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
           </Sequence>
           <!-- Spin yok (Ackermann yerinde donemez, MK-mini 2026-12-16) -->
-          <BackUp backup_dist="0.5" backup_speed="0.8"/>
+          <GeriKac mesafe="0.5" hiz="0.8"/>
           <Wait wait_duration="5"/>
         </RoundRobin>
       </ReactiveFallback>
