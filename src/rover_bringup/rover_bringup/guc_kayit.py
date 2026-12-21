@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Besleme kaydi (2026-12-21): Pi giris voltaji + arac bataryasi -> kayitlar/guc/*.csv ve /guc_durumu (JSON, 1 Hz).
+"""Besleme kaydi (2026-12-21): Pi giris voltaji + arac bataryasi. /guc_durumu (JSON, 1 Hz) hep yayinlanir,
+kayitlar/guc/*.csv yalniz panelden acilinca yazilir (/guc_kayit_ac). Pi yeniden acilinca kayit kapali baslar.
 
 Pi 5'in guc yongasi (PMIC) 5 V girisini olcer; vcgencmd pmic_read_adc'nin kullandigi /dev/vcio cagrisiyla okunur.
-Saniyede 10 ornek alinir, her saniyenin en dusuk / ortalama / en yuksek degeri yazilir ve diske zorlanir: Pi aniden
+Kayitta saniyede 10 (yoksa 2) ornek alinir, her saniyenin en dusuk / ortalama / en yuksek degeri yazilir ve diske zorlanir: Pi aniden
 kapansa da son saniyeler kalir. Pi ~4.63 V altinda dusuk voltaj uyarisi verir.
 """
 import csv
@@ -18,9 +19,10 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 KLASOR = '/root/ros2_ws/kayitlar/guc'
+ISARET = os.path.join(KLASOR, '.acik')     # acilis kimligi + dosya: dugum cokup yeniden baslarsa kayit surer
 SUTUN = ['saat', 'epoch', 'acilis_s', 'pi_v_min', 'pi_v_ort', 'pi_v_max', 'ornek', 'islemci_a', 'dusuk_voltaj_simdi',
          'dusuk_voltaj_oldu', 'batarya_v_min', 'batarya_v', 'batarya_a', 'batarya_soc', 'hiz', 'mod', 'yuk', 'sicaklik']
 
@@ -46,20 +48,43 @@ class GucKayit(Node):
         self.bat = self.arac = None
         self.hata = ''
         os.makedirs(KLASOR, exist_ok=True)
-        acilis = open('/proc/sys/kernel/random/boot_id').read()[:8]
-        # Pi'nin saati acilista yanlis olabilir: dosyayi acilis kimligi ayirir, acilis_s sutunu hep dogrudur
-        eski = [d for d in os.listdir(KLASOR) if d.endswith(acilis + '.csv')]
-        yol = os.path.join(KLASOR, eski[0] if eski else f'guc_{self.saat("%Y%m%d_%H%M%S")}_{acilis}.csv')
-        self.f = open(yol, 'a', newline='')
-        self.w = csv.writer(self.f)
-        if self.f.tell() == 0:
-            self.w.writerow(SUTUN)
+        self.f, self.basla = None, 0.0
+        self.acilis = open('/proc/sys/kernel/random/boot_id').read()[:8]
+        try:
+            acilis, ad = open(ISARET).read().split()
+            if acilis == self.acilis:
+                self.ac(ad)
+            else:
+                os.remove(ISARET)
+        except (OSError, ValueError):
+            pass
         self.pub = self.create_publisher(String, '/guc_durumu', 10)
         self.create_subscription(BatteryState, '/mkmini/battery', self.on_bat, qos_profile_sensor_data)
         self.create_subscription(String, '/mkmini/status', self.on_arac, qos_profile_sensor_data)
+        self.create_subscription(Bool, '/guc_kayit_ac', self.on_ac, 10)
         self.create_timer(1.0, self.yaz)
         threading.Thread(target=self.dongu, daemon=True).start()
-        self.get_logger().info('besleme kaydi: ' + yol)
+
+    def on_ac(self, m):
+        if m.data and self.f is None:
+            self.ac(f'guc_{self.saat("%Y%m%d_%H%M%S")}.csv')
+        elif not m.data and self.f is not None:
+            self.f.close()
+            self.f = None
+            try:
+                os.remove(ISARET)
+            except OSError:
+                pass
+            self.get_logger().info('besleme kaydi kapandi')
+
+    def ac(self, ad):
+        self.f = open(os.path.join(KLASOR, ad), 'a', newline='')
+        self.w, self.ad, self.basla = csv.writer(self.f), ad, time.monotonic()
+        if self.f.tell() == 0:
+            self.w.writerow(SUTUN)
+        with open(ISARET, 'w') as i:
+            i.write(f'{self.acilis} {ad}')
+        self.get_logger().info('besleme kaydi: ' + ad)
 
     @staticmethod
     def saat(bicim):
@@ -86,7 +111,7 @@ class GucKayit(Node):
                 self.hata = ''
             except (OSError, AttributeError, ValueError) as e:
                 self.hata = str(e)
-            time.sleep(max(0.02, 0.1 - (time.monotonic() - t)))
+            time.sleep(max(0.02, (0.1 if self.f else 0.5) - (time.monotonic() - t)))
 
     def yaz(self):
         with self.kilit:
@@ -105,7 +130,11 @@ class GucKayit(Node):
         b = self.bat[1] if self.bat and t - self.bat[0] < 3.0 else None
         a = self.arac if self.arac and t - self.arac[0] < 3.0 else (0, None, None)
         s = {'pi_min': round(min(o), 3), 'pi_ort': round(sum(o) / len(o), 3), 'pi_max': round(max(o), 3),
-             'dusuk': None if uyari is None else bool(uyari & 1)}
+             'dusuk': None if uyari is None else bool(uyari & 1), 'kayit': self.f is not None,
+             'dosya': self.ad if self.f else None, 'sure': round(t - self.basla) if self.f else 0}
+        self.pub.publish(String(data=json.dumps(s)))
+        if self.f is None:
+            return
         self.w.writerow([self.saat('%Y-%m-%d %H:%M:%S'), round(time.time(), 1), round(float(open('/proc/uptime').read().split()[0]), 1),
                          s['pi_min'], s['pi_ort'], s['pi_max'], len(o), amper,
                          *(('', '') if uyari is None else (uyari & 1, uyari >> 16 & 1)),
@@ -113,7 +142,6 @@ class GucKayit(Node):
                          a[1], a[2], round(os.getloadavg()[0], 2), isi])
         self.f.flush()
         os.fsync(self.f.fileno())
-        self.pub.publish(String(data=json.dumps(s)))
 
 
 def main():
@@ -124,7 +152,8 @@ def main():
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
         pass
     finally:
-        n.f.close()
+        if n.f:
+            n.f.close()
         n.destroy_node()
         rclpy.try_shutdown()
 

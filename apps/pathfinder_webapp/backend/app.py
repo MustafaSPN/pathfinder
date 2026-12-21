@@ -334,6 +334,7 @@ class WebBridgeNode(Node):
         self.create_subscription(BatteryState, '/mkmini/battery', self._on_battery, qos_profile_sensor_data)
         self.create_subscription(Bool, '/mkmini/estop_state', self._on_veh_estop, qos_profile_sensor_data)
         self._guc = (0.0, {})           # guc_kayit: Pi giris voltaji
+        self.guc_pub = self.create_publisher(Bool, '/guc_kayit_ac', 10)
         self.create_subscription(String, '/guc_durumu', self._on_guc, 10)
         self._konum = (0.0, False)      # (zaman, kotu): localization_filter'in GPS sicrama korumasi
         self.create_subscription(String, '/konum_durumu', self._on_konum, 10)
@@ -622,6 +623,17 @@ class WebBridgeNode(Node):
 
     def _konum_kotu(self) -> bool:
         return self._konum[1] and time.time() - self._konum[0] < 5.0
+
+    def guc_kaydi(self, ac: bool):
+        """Voltaj kaydini acar/kapatir, dugumun durumu bildirmesini bekler."""
+        son = time.time() + 5.0
+        while time.time() < son:
+            t, d = self._guc
+            if time.time() - t < 3.0 and bool(d.get("kayit")) == ac:
+                return
+            self.guc_pub.publish(Bool(data=ac))
+            time.sleep(0.6)
+        raise RuntimeError("Voltaj ölçümü yanıt vermiyor. Tüm sistemi yeniden başlatın.")
 
     def _on_guc(self, msg):
         try:

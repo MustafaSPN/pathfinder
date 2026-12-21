@@ -315,6 +315,16 @@ $("recBtn").onclick = async () => {
 };
 $("markBtn").onclick = async () => { const n = await ask({ title: "İşaret koy", html: "<p>Bu ana bir ad verin.</p>", ok: "Koy", input: "İşaret" }); if (n) run(post("/api/recording/mark", { label: n }), "İşaret konuldu"); };
 $("recPill").onclick = () => tab("kayit");
+/* Voltaj kaydı (guc_kayit) */
+const gucOn = () => !!(((S.t || {}).health || {}).guc || {}).kayit;
+async function loadGuc() {
+  const r = await api("GET", "/api/guc").catch(() => null); if (!r || !r.ok) return; S.gucs = r.kayitlar;
+  $("gucs").innerHTML = S.gucs.length ? S.gucs.map((x, i) => `<div><span class="t"><b>${esc(x.tarih)}${x.acik ? " (sürüyor)" : ""}</b><small class="num">${fTime(x.sure_s)}, ortalama ${fmt(x.ort, 2)} V, en düşük ${fmt(x.en_az, 2)} V</small></span><span class="acts"><button data-a="dl" data-i="${i}">İndir</button>${x.acik ? "" : `<button data-a="del" data-i="${i}">Sil</button>`}</span></div>`).join("") : `<p class="hint">Voltaj kaydı yok.</p>`;
+}
+$("gucBtn").onclick = async () => { const on = gucOn(); $("gucBtn").disabled = true; if (await run(post("/api/guc", { active: !on }), on ? "Voltaj kaydı tamamlandı" : "Voltaj kaydı başladı")) loadGuc(); $("gucBtn").disabled = false; };
+$("gucs").onclick = async (e) => { const b = e.target.closest("button"); if (!b) return; const x = S.gucs[+b.dataset.i], u = "/api/guc/" + encodeURIComponent(x.ad);
+  if (b.dataset.a === "dl") { const a = document.createElement("a"); a.href = u; a.download = x.ad; document.body.append(a); a.click(); a.remove(); return; }
+  if (await ask({ title: "Voltaj kaydı silinsin mi?", html: `<p>${esc(x.tarih)} kaydı kalıcı olarak silinir.</p>`, ok: "Sil", danger: true })) { await run(api("DELETE", u), "Voltaj kaydı silindi"); loadGuc(); } };
 async function loadRecs() {
   const r = await api("GET", "/api/recordings").catch(() => null); if (!r) return; S.recs = r.recordings;
   $("recs").innerHTML = S.recs.length ? S.recs.map((x, i) => `<div><span class="t"><b>${esc(x.name)}</b><small class="num">${esc(x.date)}, ${fTime(x.duration_s)}, ${fSize(x.size_mb)}${x.note ? `<br>${esc(x.note)}` : ""}</small></span><span class="acts"><button data-a="open" data-i="${i}">İncele</button><button data-a="dl" data-i="${i}">İndir</button><button data-a="ren" data-i="${i}">Adını değiştir</button><button data-a="del" data-i="${i}">Sil</button></span></div>`).join("") : `<p class="hint">Henüz kayıt yok.</p>`;
@@ -402,7 +412,7 @@ function tab(n) {
   if (n !== "surus") joyEnd(); if (S.pick && n !== "gorev") endPick(); S.tab = n;
   $("tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === n));
   document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === "p-" + n));
-  camera(); if (n === "kayit") { loadTopics(); loadRecs(); drawCharts(); } if (n === "yeniden") loadNodes(); if (S.t) panels(S.t);
+  camera(); if (n === "kayit") { loadTopics(); loadRecs(); loadGuc(); drawCharts(); } if (n === "yeniden") loadNodes(); if (S.t) panels(S.t);
 }
 $("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); };
 $("alertBtn").onclick = () => tab("durum");
@@ -455,6 +465,7 @@ function onTel(t) {
   const al = []; if (h.undervoltage_now) al.push("Pi düşük voltaj"); if (h.temp_c > 75) al.push("Pi çok sıcak"); if (v.fault_level) al.push(`Araç arızası ${v.fault_level}`); if (!(t.readiness || {}).obstacle_scan) al.push("Engel taraması yok"); if (h.disk_free_gb < 5) al.push("Disk dolmak üzere");
   $("alertBtn").hidden = !al.length; $("alertBtn").textContent = al.length > 1 ? `${al.length} uyarı` : al[0] || "";
   $("stopBar").hidden = !t.stopped; $("stopBtn").classList.toggle("on", !!t.stopped); battery(t);
+  const gu = h.guc; $("gucLive").textContent = gu ? `${gu.kayit ? `Kaydediliyor, ${fTime(gu.sure)}. ` : ""}Pi girişi ${fmt(gu.pi_ort, 2)} V, en düşük ${fmt(gu.pi_min, 2)} V` : "Pi giriş voltajı okunmuyor."; $("gucBtn").textContent = gu && gu.kayit ? "Voltaj kaydını durdur" : "Voltaj kaydını başlat"; $("gucBtn").classList.toggle("danger", !!(gu && gu.kayit));
   const rec = t.recording || {}; $("recPill").hidden = !rec.active; $("recBtn").textContent = rec.active ? "Kaydı durdur" : "Kaydı başlat"; $("recBtn").classList.toggle("primary", !rec.active); $("recBtn").classList.toggle("danger", !!rec.active); $("markBtn").hidden = !rec.active; $("recSetup").hidden = !!rec.active; $("topicSec").hidden = !!rec.active; $("recLive").hidden = !rec.active; $("recTitle").textContent = rec.active ? "Kaydediliyor" : "Yeni kayıt";
   if (rec.active) { $("recPill").querySelector("span").textContent = fClock(rec.duration_s); $("recLive").textContent = `${rec.name}, ${fClock(rec.duration_s)}, ${fmt(rec.size_mb, 1)} MB`; }
   if (!S.rev) {

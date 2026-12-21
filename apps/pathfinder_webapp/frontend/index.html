@@ -153,6 +153,13 @@
         <button class="big" id="markBtn" hidden>İşaret koy</button>
         <label class="sw"><input type="checkbox" id="recAuto">Görev başlayınca kendiliğinden kaydet</label>
       </section>
+      <section class="box">
+        <h2>Voltaj kaydı</h2>
+        <p class="num" id="gucLive">Pi giriş voltajı okunmuyor.</p>
+        <button class="big" id="gucBtn">Voltaj kaydını başlat</button>
+        <p class="hint">Pi girişini, bataryayı ve hızı her saniye yazar. Sürüş kaydından bağımsızdır, Pi yeniden açılınca kapalı başlar.</p>
+        <div class="list" id="gucs"></div>
+      </section>
       <section id="topicSec">
         <div class="between"><h2>Kaydedilecek veriler</h2><span class="num mut" id="topSum"></span></div>
         <div class="row" id="presets"></div>
@@ -198,7 +205,7 @@
 
 <script>
 // Harita kitaplığı internetten gelir. Gelmezse sayfa haritasız açılır: STOP ve diğer sekmeler çalışır.
-(() => { let done = false; const go = () => { if (done) return; done = true; const a = document.createElement("script"); a.src = "/static/app.js?v=20261221140000"; document.body.append(a); };
+(() => { let done = false; const go = () => { if (done) return; done = true; const a = document.createElement("script"); a.src = "/static/app.js?v=20261221163500"; document.body.append(a); };
   const l = document.createElement("script"); l.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; l.onload = l.onerror = go; document.body.append(l); setTimeout(go, 5000); })();
 </script>
 </body>

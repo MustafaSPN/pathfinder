@@ -46,6 +46,7 @@ TOPICS = [
     _t("Konum", "/odometry/local", "Yerel konum", 21.5, .93), _t("Konum", "/odometry/global", "Harita konumu", 23, .99),
     _t("Konum", "/tf", "Eksen dönüşümleri", 44.5, .26), _t("Konum", "/tf_static", "Sabit eksenler", .1, 0),
     _t("Araç", "/mkmini/status", "Araç durumu", 2, .07), _t("Araç", "/mkmini/battery", "Batarya", 1, .01),
+    _t("Araç", "/guc_durumu", "Pi giriş voltajı", 1, .01),
     _t("Araç", "/mkmini/steering_angle", "Direksiyon açısı", 19.9, .01), _t("Araç", "/mkmini/estop_state", "Acil stop", 5, .01),
     _t("Araç", "/odom_esp", "Tekerlek ölçümü", 19.9, .86), _t("Araç", "/odom_yaw_rate", "Dönüş hızı", 19.9, .43),
     _t("Hız komutları", "/cmd_vel_nav", "Otonom komut", 4, .01), _t("Hız komutları", "/cmd_vel_smoothed", "Yumuşatılmış komut", 8.3, .03),
@@ -62,6 +63,31 @@ TOPICS = [
     _t("Kamera", "/oak/stereo/image_raw", "Derinlik, tam hız", 15, 115, True),
 ]
 ADLAR = {t["name"] for t in TOPICS}
+GUC = KAYIT / 'guc'                   # guc_kayit'in voltaj kayitlari
+GUC_AD = re.compile(r'guc_[0-9]{8}_[0-9]{6}(_[0-9a-f]{8})?\.csv')
+
+
+def guc_oku(acik):
+    """Voltaj kayitlarinin ozeti, yeniden eskiye."""
+    liste = []
+    for d in sorted((x for x in GUC.glob('guc_*.csv') if GUC_AD.fullmatch(x.name)), key=lambda x: x.name[4:19], reverse=True):
+        en, top, n = None, 0.0, 0
+        try:
+            with open(d, encoding='utf-8', errors='replace') as f:
+                next(f, None)
+                for s in f:
+                    k = s.split(',')
+                    try:
+                        a, o = float(k[3]), float(k[4])
+                    except (IndexError, ValueError):
+                        continue                  # Pi aniden kapandiysa son satir yarim olabilir
+                    en, top, n = a if en is None else min(en, a), top + o, n + 1
+        except OSError:
+            continue
+        g = d.name[4:19]
+        liste.append({'ad': d.name, 'tarih': f'{g[6:8]}.{g[4:6]}.{g[:4]} {g[9:11]}:{g[11:13]}', 'sure_s': n,
+                      'en_az': en, 'ort': round(top / n, 2) if n else None, 'acik': d.name == acik})
+    return liste
 
 # tur 'birim': tmux penceresi (yardimci yeniden baslatir); 'node': tek surec (launch respawn)
 NODES = [
@@ -465,6 +491,37 @@ def kur(app, node):
     @app.get('/api/nodes')
     async def nodes():
         return {'ok': True, 'nodes': await arka(node_durumlari)}
+
+    @app.get('/api/guc')
+    async def guc_listesi():
+        return {'ok': True, 'kayitlar': await arka(guc_oku, (node()._guc[1] or {}).get('dosya'))}
+
+    @app.post('/api/guc')
+    async def guc_ac(b: Dict[str, Any]):
+        ac = bool(b.get('active'))
+        try:
+            await arka(node().guc_kaydi, ac)
+        except Exception as e:
+            return hata(e)
+        node().olay('Voltaj kaydı başladı' if ac else 'Voltaj kaydı tamamlandı')
+        return {'ok': True}
+
+    @app.get('/api/guc/{ad}')
+    async def guc_indir(ad: str):
+        if not GUC_AD.fullmatch(ad) or not (GUC / ad).is_file():
+            return JSONResponse({'ok': False, 'error': 'Kayıt yok'}, 404)
+        return Response(await arka((GUC / ad).read_bytes), media_type='text/csv',
+                        headers={'Content-Disposition': f'attachment; filename="{ad}"'})
+
+    @app.delete('/api/guc/{ad}')
+    async def guc_sil(ad: str):
+        if not GUC_AD.fullmatch(ad) or not (GUC / ad).is_file():
+            return hata('Kayıt yok')
+        t, d = node()._guc
+        if d.get('dosya') == ad and time.time() - t < 5:
+            return hata('Bu kayıt sürüyor. Önce durdurun.')
+        await arka((GUC / ad).unlink)
+        return {'ok': True}
 
     @app.post('/api/restart')
     async def yeniden(b: Dict[str, Any], request: Request):
