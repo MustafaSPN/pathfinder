@@ -333,6 +333,8 @@ class WebBridgeNode(Node):
         self.create_subscription(String, '/mkmini/status', self._on_veh_status, qos_profile_sensor_data)
         self.create_subscription(BatteryState, '/mkmini/battery', self._on_battery, qos_profile_sensor_data)
         self.create_subscription(Bool, '/mkmini/estop_state', self._on_veh_estop, qos_profile_sensor_data)
+        self._guc = (0.0, {})           # guc_kayit: Pi giris voltaji
+        self.create_subscription(String, '/guc_durumu', self._on_guc, 10)
         self._konum = (0.0, False)      # (zaman, kotu): localization_filter'in GPS sicrama korumasi
         self.create_subscription(String, '/konum_durumu', self._on_konum, 10)
         self._atlanan = set()           # ustu kapali oldugu icin atlanan noktalar (rover_bt KapaliNokta)
@@ -621,6 +623,12 @@ class WebBridgeNode(Node):
     def _konum_kotu(self) -> bool:
         return self._konum[1] and time.time() - self._konum[0] < 5.0
 
+    def _on_guc(self, msg):
+        try:
+            self._guc = (time.time(), json.loads(msg.data))
+        except ValueError:
+            pass
+
     def _on_veh_estop(self, msg):
         self._veh_estop = bool(msg.data)
         self._veh_estop_ts = time.time()
@@ -698,6 +706,7 @@ class WebBridgeNode(Node):
             h["undervoltage_seen"] = bool(v & 0x10000)
         except Exception:
             h["throttled"] = None
+        h["guc"] = self._guc[1] if time.time() - self._guc[0] < 4.0 else None
         try:
             h["load"] = round(os.getloadavg()[0], 2)
         except Exception:

@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Besleme kaydi (2026-12-21): Pi giris voltaji + arac bataryasi -> kayitlar/guc/*.csv ve /guc_durumu (JSON, 1 Hz).
+
+Pi 5'in guc yongasi (PMIC) 5 V girisini olcer; vcgencmd pmic_read_adc'nin kullandigi /dev/vcio cagrisiyla okunur.
+Saniyede 10 ornek alinir, her saniyenin en dusuk / ortalama / en yuksek degeri yazilir ve diske zorlanir: Pi aniden
+kapansa da son saniyeler kalir. Pi ~4.63 V altinda dusuk voltaj uyarisi verir.
+"""
+import csv
+import fcntl
+import json
+import os
+import re
+import struct
+import threading
+import time
+
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import BatteryState
+from std_msgs.msg import String
+
+KLASOR = '/root/ros2_ws/kayitlar/guc'
+SUTUN = ['saat', 'epoch', 'acilis_s', 'pi_v_min', 'pi_v_ort', 'pi_v_max', 'ornek', 'islemci_a', 'dusuk_voltaj_simdi',
+         'dusuk_voltaj_oldu', 'batarya_v_min', 'batarya_v', 'batarya_a', 'batarya_soc', 'hiz', 'mod', 'yuk', 'sicaklik']
+
+
+def vcgencmd(komut):
+    b = bytearray(1052)
+    struct.pack_into('<7I', b, 0, len(b), 0, 0x00030080, 1024, 0, 0, 0)
+    b[24:24 + len(komut)] = komut.encode()
+    with open('/dev/vcio', 'rb') as f:
+        fcntl.ioctl(f, 0xC0086400, b, True)
+    return b[24:].split(b'\0')[0].decode()
+
+
+def olc(kanal):
+    return float(re.search(r'=([\d.]+)', vcgencmd('pmic_read_adc ' + kanal)).group(1))
+
+
+class GucKayit(Node):
+    def __init__(self):
+        super().__init__('guc_kayit')
+        self.kilit = threading.Lock()
+        self.ornek, self.bat_v = [], []
+        self.bat = self.arac = None
+        self.hata = ''
+        os.makedirs(KLASOR, exist_ok=True)
+        acilis = open('/proc/sys/kernel/random/boot_id').read()[:8]
+        # Pi'nin saati acilista yanlis olabilir: dosyayi acilis kimligi ayirir, acilis_s sutunu hep dogrudur
+        eski = [d for d in os.listdir(KLASOR) if d.endswith(acilis + '.csv')]
+        yol = os.path.join(KLASOR, eski[0] if eski else f'guc_{self.saat("%Y%m%d_%H%M%S")}_{acilis}.csv')
+        self.f = open(yol, 'a', newline='')
+        self.w = csv.writer(self.f)
+        if self.f.tell() == 0:
+            self.w.writerow(SUTUN)
+        self.pub = self.create_publisher(String, '/guc_durumu', 10)
+        self.create_subscription(BatteryState, '/mkmini/battery', self.on_bat, qos_profile_sensor_data)
+        self.create_subscription(String, '/mkmini/status', self.on_arac, qos_profile_sensor_data)
+        self.create_timer(1.0, self.yaz)
+        threading.Thread(target=self.dongu, daemon=True).start()
+        self.get_logger().info('besleme kaydi: ' + yol)
+
+    @staticmethod
+    def saat(bicim):
+        return time.strftime(bicim, time.gmtime(time.time() + 10800))
+
+    def on_bat(self, m):
+        self.bat = (time.monotonic(), m)
+        self.bat_v.append(m.voltage)
+
+    def on_arac(self, m):
+        try:
+            d = json.loads(m.data)
+            self.arac = (time.monotonic(), d.get('v'), d.get('mode'))
+        except ValueError:
+            pass
+
+    def dongu(self):
+        while rclpy.ok():
+            t = time.monotonic()
+            try:
+                v = olc('EXT5V_V')
+                with self.kilit:
+                    self.ornek.append(v)
+                self.hata = ''
+            except (OSError, AttributeError, ValueError) as e:
+                self.hata = str(e)
+            time.sleep(max(0.02, 0.1 - (time.monotonic() - t)))
+
+    def yaz(self):
+        with self.kilit:
+            o, self.ornek = self.ornek, []
+        bv, self.bat_v = self.bat_v, []
+        if not o:
+            self.get_logger().warn('Pi voltaji okunamadi: ' + self.hata, throttle_duration_sec=60.0)
+            return
+        t = time.monotonic()
+        try:
+            uyari = int(vcgencmd('get_throttled').split('=')[1], 16)
+            amper = round(olc('VDD_CORE_A'), 2)
+            isi = round(int(open('/sys/class/thermal/thermal_zone0/temp').read()) / 1000, 1)
+        except (OSError, AttributeError, ValueError, IndexError):
+            uyari = amper = isi = None
+        b = self.bat[1] if self.bat and t - self.bat[0] < 3.0 else None
+        a = self.arac if self.arac and t - self.arac[0] < 3.0 else (0, None, None)
+        s = {'pi_min': round(min(o), 3), 'pi_ort': round(sum(o) / len(o), 3), 'pi_max': round(max(o), 3),
+             'dusuk': None if uyari is None else bool(uyari & 1)}
+        self.w.writerow([self.saat('%Y-%m-%d %H:%M:%S'), round(time.time(), 1), round(float(open('/proc/uptime').read().split()[0]), 1),
+                         s['pi_min'], s['pi_ort'], s['pi_max'], len(o), amper,
+                         *(('', '') if uyari is None else (uyari & 1, uyari >> 16 & 1)),
+                         round(min(bv), 2) if bv else '', *((round(b.voltage, 2), round(b.current, 2), round(b.percentage * 100)) if b else ('', '', '')),
+                         a[1], a[2], round(os.getloadavg()[0], 2), isi])
+        self.f.flush()
+        os.fsync(self.f.fileno())
+        self.pub.publish(String(data=json.dumps(s)))
+
+
+def main():
+    rclpy.init()
+    n = GucKayit()
+    try:
+        rclpy.spin(n)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        n.f.close()
+        n.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

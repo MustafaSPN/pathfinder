@@ -69,6 +69,14 @@ def generate_launch_description():
                 'stop_to_estop': lc('stop_to_estop'),
             }]
         ),
+        # Pi giris voltaji + batarya -> kayitlar/guc/*.csv, /guc_durumu
+        Node(
+            package='rover_bringup',
+            executable='guc_kayit',
+            name='guc_kayit',
+            respawn=True, respawn_delay=5.0,
+            output='screen',
+        ),
         # 1. Robot Modelini Yayınla (URDF)
         Node(
             package='robot_state_publisher',
