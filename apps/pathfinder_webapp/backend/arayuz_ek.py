@@ -386,6 +386,7 @@ def kur(app, node):
             await node().resume_mission()
             return {'ok': True}
         except Exception as e:
+            node().reddedildi(e)
             return hata(e)
 
     @app.get('/api/topics')

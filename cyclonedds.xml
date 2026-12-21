@@ -7,7 +7,7 @@
            "does not match an available interface" -> domain olusmuyor. -->
       <Interfaces>
         <NetworkInterface name="eth0" presence_required="false"/>
-        <NetworkInterface name="wlan0" presence_required="false"/>
+        <!-- wlan0 yok: telefon erisim noktasi kopunca o sirada baslamis programlar otekilerden ayri dusuyordu (2026-12-21) -->
       </Interfaces>
       <!-- multicast sadece kesif (SPDP) icin; veri unicast gider.
            Aksi halde 160 Mbps point cloud multicast'i hotspot WiFi'yi bogar. -->

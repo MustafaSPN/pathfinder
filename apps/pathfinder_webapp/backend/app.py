@@ -711,6 +711,11 @@ class WebBridgeNode(Node):
         self._olaylar = [{"t": datetime.now().strftime("%H:%M:%S"), "m": metin}] + self._olaylar[:59]
         self._olay_v += 1
 
+    def reddedildi(self, neden):
+        """Gonderilmeyen gorevin nedeni olay listesinde ve gunlukte kalir (ekrandaki uyari kayboluyor)."""
+        self.olay(f"Görev gönderilmedi: {neden}")
+        self.get_logger().warn(f"gorev gonderilmedi: {neden}")
+
     def gorev_var(self) -> bool:
         return self._current_goal_handle is not None or self._pending or self._paused is not None
 
@@ -1682,6 +1687,7 @@ async def api_mission(payload: Dict[str, Any]):
                 ros_node.olay("Kayıt başlatılamadı: " + str(r.get("error")))
         await ros_node.send_mission_latlon(wps, payload.get("mode"))
     except Exception as e:
+        ros_node.reddedildi(e)
         return {"ok": False, "error": str(e)}
     return {"ok": True}
 
@@ -1696,6 +1702,7 @@ async def api_relative_goal(payload: Dict[str, Any]):
         await ros_node.relative_goal(forward, left, payload.get("mode", "STRAIGHT"))
         return {"ok": True}
     except Exception as e:
+        ros_node.reddedildi(e)
         return {"ok": False, "error": str(e)}
 
 
