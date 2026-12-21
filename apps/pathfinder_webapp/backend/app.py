@@ -40,6 +40,7 @@ try:
     from rover_bringup.site_map import load_site_map
 except Exception:
     load_site_map = None
+from rover_bringup import bolgeler
 
 FRONTEND_DIR = (Path(__file__).parent.parent / "frontend").resolve()
 SITE_MAP_DIR = os.environ.get('SITE_MAP', '~/ros2_ws/maps/active')
@@ -350,6 +351,9 @@ class WebBridgeNode(Node):
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._site_status: Dict[str, Any] = {"available": False}
         self.create_subscription(String, '/site_map/status', self._on_site_status, latched)
+        # Girilmez bolgeler: (surum, map cercevesinde cokgenler); geo_map haritaya isledikten sonra yayinlar
+        self._bolge = (None, [])
+        self.create_subscription(NavPath, '/girilmez_bolgeler', self._on_bolge, latched)
         self._gps_hacc: Optional[float] = None
         for name, topic, _, _ in self._mux_inputs:
             self.create_subscription(Twist, topic, lambda m, n=name: self._mux_ts.__setitem__(n, time.time()), 10)
@@ -1136,7 +1140,35 @@ class WebBridgeNode(Node):
             prev = best_pose
         return out
 
+    def _on_bolge(self, m):
+        c = {}
+        for p in m.poses:
+            c.setdefault(int(p.pose.position.z), []).append((p.pose.position.x, p.pose.position.y))
+        self._bolge = (str(m.header.stamp.sec * 10**9 + m.header.stamp.nanosec), [c[k] for k in sorted(c)])
+
+    def _bolge_denetle(self, points, duz):
+        """Girilmez bolgeye giden gorev gonderilmez. Duz cizgi planlayiciyi atladigi icin butun yol denetlenir."""
+        surum, cok = self._bolge
+        if surum != bolgeler.surum() and not (surum is None and bolgeler.surum() == '0'):
+            raise RuntimeError("Girilmez bölgeler rota haritasına henüz işlenmedi. GPS konumu varken birkaç saniye sonra yeniden deneyin.")
+        if not cok:
+            return
+        pose = self._fresh_map_pose()
+        if pose is None:
+            raise RuntimeError("Konum yok, girilmez bölgeler denetlenemiyor")
+        if min(bolgeler.govde_uzakligi(pose[1], pose[2], pose[3], c) for c in cok) < bolgeler.PAY + 0.2:
+            raise RuntimeError("Araç girilmez bölgenin içinde ya da çok yakınında. Önce kumandayla uzaklaştırın.")
+        en_az = bolgeler.PAY + 0.5          # govde yarisi 0.32 + plan payi 0.18
+        if duz:
+            if any(bolgeler.uzaklik(a, b, c) < en_az for a, b in zip(points, points[1:]) for c in cok):
+                raise RuntimeError("Düz çizgi girilmez bölgeden geçiyor ya da çok yakınından geçiyor. Kayıtlı yolu izle modunu kullanın.")
+            return
+        for i, p in enumerate(points, 1):
+            if any(bolgeler.uzaklik(p, p, c) < en_az for c in cok):
+                raise RuntimeError(f"{i}. nokta girilmez bölgenin içinde ya da çok yakınında. Noktayı taşıyın.")
+
     def _send_planner_goal(self, poses):
+        self._bolge_denetle([(p.pose.position.x, p.pose.position.y) for p in poses], False)
         if not self._nav_client.wait_for_server(timeout_sec=2.0):
             raise RuntimeError("Nav2 (/navigate_through_poses) hazır değil")
         goal = NavigateThroughPoses.Goal()
@@ -1144,6 +1176,7 @@ class WebBridgeNode(Node):
         return self._nav_client.send_goal_async(goal, feedback_callback=self._on_nav_fb)
 
     def _send_straight_goal(self, points):
+        self._bolge_denetle([(p['x'], p['y']) for p in points], True)
         if not self._follow_client.wait_for_server(timeout_sec=2.0):
             raise RuntimeError("controller (/follow_path) hazır değil")
         self._mission_points = points

@@ -33,7 +33,7 @@ async function run(p, okMsg) { try { const r = await p; if (okMsg) toast(okMsg);
 // Harita kitaplığı yüklenemediyse boş bir yerine geçen kullanılır
 const noMap = !window.L;
 const L = window.L || (() => { const f = new Proxy(function () {}, { get: (_, k) => k === Symbol.toPrimitive ? () => NaN : k === "then" ? undefined : f, apply: () => f, set: () => true }); return f; })();
-const S = { t: null, last: 0, tab: "gorev", wps: [], undo: [], mode: "PLANNER", home: null, pick: false, follow: true, trace: [], topics: [], sel: new Set(), recs: [], rev: null, events: [], nodes: [], batHidden: false, batLim: store.get("batLim", 25), missions: [] };
+const S = { t: null, last: 0, tab: "gorev", wps: [], undo: [], mode: "PLANNER", home: null, pick: false, follow: true, trace: [], topics: [], sel: new Set(), recs: [], rev: null, events: [], nodes: [], batHidden: false, batLim: store.get("batLim", 25), missions: [], zones: [], zv: null, draw: null };
 const active = () => !!(S.t && S.t.mission_active);
 const paused = () => !!(S.t && S.t.mission && S.t.mission.paused);
 const online = () => S.last && Date.now() - S.last < 2500;
@@ -58,6 +58,7 @@ const ly = {
   path: L.polyline([], { color: "#16a34a", weight: 5, opacity: .9, interactive: false }).addTo(map),
   plan: L.polyline([], { color: "#2563eb", weight: 3, dashArray: "7 7", interactive: false }).addTo(map),
   rev: L.polyline([], { color: "#a855f7", weight: 5, opacity: .85, interactive: false }).addTo(map),
+  zones: L.layerGroup().addTo(map), draw: L.layerGroup().addTo(map),
   acc: L.circle([0, 0], { radius: 0, color: "#2563eb", weight: 1, fillOpacity: .12, interactive: false }),
 };
 const rover = L.marker(lastPos ? [lastPos.lat, lastPos.lon] : [0, 0], { icon: icon(ROVER, 44), interactive: false, zIndexOffset: 500 });
@@ -96,6 +97,7 @@ map.on("click", (e) => {
   const p = { lat: e.latlng.lat, lon: e.latlng.lng };
   if (S.pick) { endPick(); return saveHome(p, "Seçtiğiniz nokta ev olarak kaydedilsin mi?"); }
   if (S.tab !== "gorev" || S.rev || noMap) return;
+  if (S.draw) { S.draw.pts.push(p); return drawZone(); }
   if (active()) return toast("Görev sürerken rota değişmez");
   change(() => S.wps.push(p));
 });
@@ -137,6 +139,8 @@ function preflight(wps) {
   else if (!r.vehicle) b.push("Araç hazır değil.");
   if (v.estop) b.push("Araçta acil stop basılı.");
   if (!hasFix(t)) b.push("GPS konumu yok.");
+  wps.forEach((p, i) => { const z = S.zones.find((q) => inZone(p, q.noktalar)); if (z) b.push(`${i + 1}. nokta girilmez bölgede: ${z.ad}.`); });
+  if (S.draw) b.push("Çizdiğiniz girilmez bölge kaydedilmedi. Kaydedin ya da vazgeçin.");
   if (!r.localization || !r.planner || !r.controller) b.push("Konum veya planlayıcı hazır değil. Durum sekmesine bakın.");
   if (hasFix(t) && !/RTK FIX/i.test(gs.str)) w.push(`GPS tam hassas değil: hata ${fmt(gs.hacc_m, 2)} m. Dar yerden kaçının.`);
   if (!r.obstacle_scan) w.push("Engel taraması kapalı. Araç engelleri göremez.");
@@ -171,9 +175,50 @@ async function saveHome(p, text) {
 }
 $("homeHere").onclick = () => hasFix(S.t) && online() ? saveHome({ lat: S.t.lat, lon: S.t.lon, here: true }, "Aracın şu anki yeri ev olarak kaydedilsin mi?") : toast("GPS konumu yok", true);
 function endPick() { S.pick = false; $("map").classList.remove("pick"); $("homePick").textContent = "Haritadan seç"; note(); }
-$("homePick").onclick = () => { if (S.pick) return endPick(); S.pick = true; $("map").classList.add("pick"); $("homePick").textContent = "Vazgeç"; note(); };
+$("homePick").onclick = () => { if (S.pick) return endPick(); if (S.draw) return toast("Önce bölge çizimini bitirin", true); S.pick = true; $("map").classList.add("pick"); $("homePick").textContent = "Vazgeç"; note(); };
 const goHome = () => S.home ? start([S.home], "Eve dön") : toast("Önce ev konumunu kaydedin", true);
 $("goHome").onclick = goHome; $("batHome").onclick = goHome;
+
+/* Girilmez bölgeler */
+const inZone = (p, n) => { let ic = false; for (let i = 0, j = n.length - 1; i < n.length; j = i++) if ((n[i].lat > p.lat) !== (n[j].lat > p.lat) && p.lon < (n[j].lon - n[i].lon) * (p.lat - n[i].lat) / (n[j].lat - n[i].lat) + n[i].lon) ic = !ic; return ic; };
+const zll = (n) => n.map((p) => [p.lat, p.lon]);
+function setZones(r) {
+  S.zones = r.bolgeler; S.zv = r.surum; ly.zones.clearLayers();
+  S.zones.forEach((z, i) => { if (!S.draw || S.draw.i !== i) L.polygon(zll(z.noktalar), { color: "#dc2626", weight: 2, fillOpacity: .28, interactive: false }).addTo(ly.zones); });
+  $("zones").innerHTML = S.zones.map((z, i) => `<div><span class="t"><b>${esc(z.ad)}</b><small>${z.noktalar.length} nokta</small></span><button data-a="show" data-i="${i}">Göster</button><button data-a="edit" data-i="${i}">Düzenle</button><button data-a="del" data-i="${i}">Sil</button></div>`).join("");
+}
+async function loadZones() { const r = await run(api("GET", "/api/bolgeler")); $("zNew").disabled = !r; if (r) setZones(r); }
+async function saveZones(list, msg) { const r = await run(post("/api/bolgeler", { surum: S.zv, bolgeler: list }), msg); if (r) { S.draw = null; setZones(r); drawZone(); } return !!r; }
+function drawZone() {
+  const d = S.draw; ly.draw.clearLayers(); $("zEdit").hidden = !d; $("zNew").hidden = $("zHint").hidden = $("zones").hidden = !!d; note(); if (!d) return;
+  const shape = L.polygon(zll(d.pts), { color: "#dc2626", weight: 3, dashArray: "6 6", fillOpacity: .2, interactive: false }).addTo(ly.draw);
+  d.pts.forEach((p, i) => {
+    const mk = L.marker([p.lat, p.lon], { icon: icon('<div class="zpt"></div>', 22), draggable: true, zIndexOffset: 600, keyboard: false }).addTo(ly.draw);
+    mk.on("drag", (e) => { p.lat = e.latlng.lat; p.lon = e.latlng.lng; shape.setLatLngs(zll(d.pts)); });
+    mk.on("click", () => { d.pts.splice(i, 1); drawZone(); });
+  });
+  $("zUndo").disabled = !d.pts.length; $("zSave").disabled = d.pts.length < 3;
+}
+function editZone(i) {
+  if (active()) return toast("Görev sürerken bölge değişmez", true); if (S.rev) return toast("Önce kayıt incelemesini kapatın", true); if (S.pick) endPick();
+  const z = S.zones[i]; S.draw = { i, pts: z ? z.noktalar.map((p) => ({ ...p })) : [] }; $("zName").value = z ? z.ad : ""; setZones({ bolgeler: S.zones, surum: S.zv }); drawZone();
+}
+const showZone = (z) => { setFollow(false); map.fitBounds(L.latLngBounds(zll(z.noktalar)).pad(.5), { maxZoom: 21 }); };
+// Araç gövdesi yandan 0,30 m; nokta gövdenin 10 cm dışına konur
+function addSide(yan) {
+  const t = S.t || {}, gs = t.gps_status || {}; if (!online() || !hasFix(t) || !Number.isFinite(t.yaw_deg)) return toast("Aracın konumu ya da yönü yok", true);
+  const a = (t.yaw_deg + yan * 90) * Math.PI / 180, k = Math.PI / 180 * 6378137; S.draw.pts.push({ lat: t.lat + .4 * Math.cos(a) / k, lon: t.lon + .4 * Math.sin(a) / (k * Math.cos(t.lat * Math.PI / 180)) }); drawZone();
+  const weak = !/RTK FIX/i.test(gs.str); $("zGps").hidden = !weak; $("zGps").textContent = weak ? `GPS tam hassas değil. Bu nokta yaklaşık ${fmt(gs.hacc_m, 2)} m kayabilir.` : "";
+}
+$("zNew").onclick = () => editZone(-1); $("zLeft").onclick = () => addSide(-1); $("zRight").onclick = () => addSide(1);
+$("zUndo").onclick = () => { S.draw.pts.pop(); drawZone(); };
+$("zCancel").onclick = () => { S.draw = null; $("zGps").hidden = true; setZones({ bolgeler: S.zones, surum: S.zv }); drawZone(); };
+$("zSave").onclick = async () => { const z = { ad: $("zName").value.trim() || `Bölge ${(S.draw.i < 0 ? S.zones.length : S.draw.i) + 1}`, noktalar: S.draw.pts }, l = [...S.zones]; if (S.draw.i < 0) l.push(z); else l[S.draw.i] = z; if (await saveZones(l, "Girilmez bölge kaydedildi")) $("zGps").hidden = true; };
+$("zones").onclick = async (e) => {
+  const b = e.target.closest("button"); if (!b) return; const i = +b.dataset.i, z = S.zones[i];
+  if (b.dataset.a === "show") return showZone(z); if (b.dataset.a === "edit") { editZone(i); if (S.draw) showZone(z); return; }
+  if (await ask({ title: "Bölge silinsin mi?", html: `<p>"${esc(z.ad)}" silinir. Araç bu alana yeniden girebilir.</p>`, ok: "Sil", danger: true })) saveZones(S.zones.filter((_, k) => k !== i), "Bölge silindi");
+};
 
 /* Kayıtlı görevler */
 async function loadMissions() {
@@ -376,7 +421,7 @@ function stateText(t) {
   if (h.source === "JOYSTICK") return ["Elle sürülüyor", "acc"];
   return ["Hazır", "ok"];
 }
-function note() { let s = ""; if (noMap) s = "Harita yüklenemedi, internet bağlantısını kontrol edip sayfayı yenileyin. Diğer sekmeler çalışır."; else if (S.pick) s = "Ev olacak yere dokunun."; else if (!S.rev && S.t && !hasFix(S.t)) s = map.hasLayer(rover) ? "GPS yok. Soluk simge aracın son bilinen yeri." : "GPS yok. Aracın yeri bilinmiyor."; $("mapNote").hidden = !s; $("mapNote").textContent = s; }
+function note() { let s = ""; if (noMap) s = "Harita yüklenemedi, internet bağlantısını kontrol edip sayfayı yenileyin. Diğer sekmeler çalışır."; else if (S.pick) s = "Ev olacak yere dokunun."; else if (S.draw && S.tab === "gorev") s = "Girilmez bölgenin çevresine dokunun."; else if (!S.rev && S.t && !hasFix(S.t)) s = map.hasLayer(rover) ? "GPS yok. Soluk simge aracın son bilinen yeri." : "GPS yok. Aracın yeri bilinmiyor."; $("mapNote").hidden = !s; $("mapNote").textContent = s; }
 const LAMP = (v) => String(v.turn_req ?? v.turn_out);
 let wasActive = false, wasDone = -1;
 function panels(t) {
@@ -438,4 +483,4 @@ function connect() {
 }
 new ResizeObserver(() => { map.invalidateSize(); drawCharts(); }).observe($("map"));
 api("GET", "/api/home").then((r) => { S.home = r.home; showHome(); }).catch(showHome);
-loadMissions(); loadTopics(); renderPlan(); connect();
+loadZones(); loadMissions(); loadTopics(); renderPlan(); connect();

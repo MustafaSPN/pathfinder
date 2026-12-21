@@ -17,6 +17,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "behaviortree_cpp_v3/action_node.h"
@@ -221,6 +222,61 @@ private:
   nav2_msgs::msg::Costmap::SharedPtr m_;
 };
 
+/// Girilmez bolgeler (geo_map, /girilmez_bolgeler; map cercevesi, z = bolge sirasi). Plan bunlari haritadan gorur,
+/// plansiz hareketler (GeriKac, SinirdanCik) buradan denetlenir (2026-12-21)
+class Bolgeler
+{
+public:
+  explicit Bolgeler(rclcpp::Node::SharedPtr node)
+  : node_(node)
+  {
+    grup_ = node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false);
+    exec_.add_callback_group(grup_, node_->get_node_base_interface());
+    rclcpp::SubscriptionOptions o;
+    o.callback_group = grup_;
+    sub_ = node_->create_subscription<Path>("/girilmez_bolgeler", rclcpp::QoS(1).transient_local().reliable(),
+        [this](Path::SharedPtr m) {
+          c_.clear();
+          double z = -1.0;
+          for (const auto & p : m->poses) {
+            if (c_.empty() || p.pose.position.z != z) {c_.emplace_back(); z = p.pose.position.z;}
+            c_.back().push_back({p.pose.position.x, p.pose.position.y});
+          }
+        }, o);
+  }
+  bool var() {exec_.spin_some(); return !c_.empty();}
+  /// 15 cm payli govdenin kac ornek noktasi bolge icinde (map cercevesinde poz)
+  int say(double x, double y, double h) const
+  {
+    int n = 0;
+    const double c = std::cos(h), s = std::sin(h);
+    for (double a = -0.32; a <= 0.93; a += 0.10) {
+      for (double b = -0.47; b <= 0.48; b += 0.10) {
+        const double px = x + c * a - s * b, py = y + s * a + c * b;
+        for (const auto & k : c_) {if (icinde(k, px, py)) {++n; break;}}
+      }
+    }
+    return n;
+  }
+
+private:
+  using Cokgen = std::vector<std::pair<double, double>>;
+  static bool icinde(const Cokgen & k, double x, double y)
+  {
+    bool ic = false;
+    for (size_t i = 0, j = k.size() - 1; i < k.size(); j = i++) {
+      if ((k[i].second > y) != (k[j].second > y) &&
+        x < (k[j].first - k[i].first) * (y - k[i].second) / (k[j].second - k[i].second) + k[i].first) {ic = !ic;}
+    }
+    return ic;
+  }
+  rclcpp::Node::SharedPtr node_;
+  rclcpp::CallbackGroup::SharedPtr grup_;
+  rclcpp::executors::SingleThreadedExecutor exec_;
+  rclcpp::Subscription<Path>::SharedPtr sub_;
+  std::vector<Cokgen> c_;
+};
+
 /// Kapatmanin bitis zamani ve birakma zamani agacin ortak hafizasinda (s)
 static double oku(const BT::NodeConfiguration & c, const std::string & ad)
 {
@@ -393,7 +449,7 @@ class GuvenliSur : public nav2_behavior_tree::BtActionNode<nav2_msgs::action::Dr
 {
 public:
   GuvenliSur(const std::string & n, const BT::NodeConfiguration & c, bool cik)
-  : BtActionNode(n, "drive_on_heading", c), cik_(cik), harita_(node_)
+  : BtActionNode(n, "drive_on_heading", c), cik_(cik), harita_(node_), bolge_(node_)
   {
     tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
   }
@@ -417,6 +473,17 @@ public:
     const auto uc = [&](double s, double pay) {
         return harita_.kutu(x + s * std::cos(h), y + s * std::sin(h), h, s < 0 ? -0.17 - pay : 0.77, s < 0 ? -0.17 : 0.77 + pay, 0.36);
       };
+    // Girilmez bolge: hareket govdeyi bolgeye (daha fazla) sokmaz. Konum map'te bulunamazsa bolge varken kipirdama
+    geometry_msgs::msg::PoseStamped pm;
+    const bool bolge_var = bolge_.var();
+    if (bolge_var && !nav2_util::getCurrentPose(pm, *tf_, "map", "base_link", 0.1)) {
+      RCLCPP_WARN(node_->get_logger(), "%s: map konumu yok, girilmez bolge denetlenemiyor", name().c_str());
+      return;
+    }
+    const double mx = pm.pose.position.x, my = pm.pose.position.y, mh = bolge_var ? yaw(pm.pose) : 0.0;
+    const auto bolgede = [&](double s) {return bolge_var ? bolge_.say(mx + s * std::cos(mh), my + s * std::sin(mh), mh) : 0;};
+    const int simdi = bolgede(0.0);
+    bool engelledi = false;
     if (cik_ && !dolu(0.0, 0.24)) {return;}           // sinirda degil, sorun baska
     // Planin 18 cm'si 20 cm'lik hucrelerde: once rahat pay. Komut bittikten sonra ~0.45 s'lik yol daha kayiyor.
     double iyi = 0.0;
@@ -426,6 +493,7 @@ public:
           bool ok = true;
           for (double k = 0.0; ok && k <= 0.45 * hizi(s, v) + 0.05; k += 0.05) {
             ok = yalniz_uc ? !uc(yon * (s + k), pay) : !dolu(yon * (s + k), pay);
+            if (ok && bolgede(yon * (s + k)) > simdi) {ok = false; engelledi = true;}
           }
           if (ok) {b = yon * s;}
           if (ok && cik_) {break;}
@@ -443,7 +511,8 @@ public:
     // Zaten sinirdaysa: arkasi 28 cm acik kaldikca geri gitmek durumu kotulestirmez
     if (iyi == 0.0 && !cik_ && dolu(0.0, 0.20)) {iyi = ara(-1, 0.28, true);}
     if (iyi == 0.0) {
-      RCLCPP_INFO(node_->get_logger(), "%s: guvenli yer yok, yerinde kaliyor", name().c_str());
+      RCLCPP_INFO(node_->get_logger(), "%s: guvenli yer yok%s, yerinde kaliyor", name().c_str(),
+        engelledi ? " (girilmez bolge)" : "");
       return;
     }
     RCLCPP_INFO(node_->get_logger(), "%s: %.2f m %s", name().c_str(), std::fabs(iyi), iyi > 0 ? "ileri" : "geri");
@@ -457,6 +526,7 @@ private:
   static double hizi(double s, double v) {return s < 0.5 ? std::min(v, 0.5) : v;}
   bool cik_;
   YerelHarita harita_;
+  Bolgeler bolge_;
   std::shared_ptr<tf2_ros::Buffer> tf_;
 };
 

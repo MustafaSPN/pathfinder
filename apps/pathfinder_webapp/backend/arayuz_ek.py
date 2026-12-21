@@ -25,6 +25,8 @@ import yaml
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from rover_bringup import bolgeler
+
 os.environ['TZ'] = '<+03>-3'      # konteyner UTC'de; web saatleri Turkiye saati
 time.tzset()
 KAYIT = Path(os.path.expanduser('~/ros2_ws/kayitlar'))
@@ -347,6 +349,28 @@ def kur(app, node):
         gecici.replace(EV)
         node().olay('Ev konumu kaydedildi')
         return {'ok': True, 'home': {'lat': lat, 'lon': lon}}
+
+    @app.get('/api/bolgeler')
+    async def bolge_oku():
+        try:
+            return {'ok': True, 'surum': bolgeler.surum(), 'bolgeler': bolgeler.oku()}
+        except Exception as e:
+            return hata(f'Girilmez bölgeler okunamadı: {e}')
+
+    @app.post('/api/bolgeler')
+    async def bolge_yaz(b: Dict[str, Any]):
+        n = node()
+        if n.gorev_var():
+            return hata('Görev sürerken girilmez bölgeler değişmez. Önce görevi iptal edin.')
+        if b.get('surum') != bolgeler.surum():
+            return hata('Bölgeler başka bir sayfadan değişmiş. Sayfayı yenileyip yeniden deneyin.')
+        try:
+            yeni = bolgeler.denetle(b.get('bolgeler'))
+            bolgeler.yaz(yeni)
+        except (ValueError, KeyError, TypeError, OSError) as e:
+            return hata(e)
+        n.olay(f'Girilmez bölgeler kaydedildi: {len(yeni)}')
+        return {'ok': True, 'surum': bolgeler.surum(), 'bolgeler': yeni}
 
     @app.post('/api/pause')
     async def duraklat():

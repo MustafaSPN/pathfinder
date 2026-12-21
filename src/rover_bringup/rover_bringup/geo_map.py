@@ -2,15 +2,18 @@ import array
 import json
 import math
 
+import cv2
 import numpy as np
 import rclpy
 from geographic_msgs.msg import GeoPoint
-from nav_msgs.msg import OccupancyGrid
+from geometry_msgs.msg import PoseStamped
+from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from robot_localization.srv import FromLL
 from std_msgs.msg import String
 
+from rover_bringup import bolgeler
 from rover_bringup.site_map import load_site_map
 
 
@@ -28,7 +31,11 @@ class GeoMap(Node):
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.map_pub = self.create_publisher(OccupancyGrid, 'map', latched)
         self.status_pub = self.create_publisher(String, '/site_map/status', latched)
+        # Girilmez bolgeler, map cercevesinde (geri kacis ve web okur): her nokta bir poz, z = bolge sirasi
+        self.bolge_pub = self.create_publisher(Path, '/girilmez_bolgeler', latched)
         self.fromll = self.create_client(FromLL, '/fromLL')
+        self.bolgeler, self.bolge_surum, self.bolge_map = [], None, []
+        self.is_no = 0
         self.anchor = None
         self.pending = None
         self.site = None
@@ -43,6 +50,8 @@ class GeoMap(Node):
             self.get_logger().info('no site map, publishing empty map')
         self.publish_map(None)
         self.timer = self.create_timer(2.0, self.tick)
+        self.bolge_oku()
+        self.create_timer(1.0, self.bolge_oku)
 
     def cells(self):
         return int(round(self.size_m / self.resolution))
@@ -62,6 +71,8 @@ class GeoMap(Node):
             c0, c1 = max(col0, 0), min(col0 + w, n)
             if r0 < r1 and c0 < c1:
                 grid[r0:r1, c0:c1] = site[r0 - row0:r1 - row0, c0 - col0:c1 - col0]
+        for c in self.bolge_map:
+            self.bolge_isle(grid, c, half)
         msg = OccupancyGrid()
         msg.header.frame_id = 'map'
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -78,32 +89,111 @@ class GeoMap(Node):
                   'offset': [round(offset[0], 2), round(offset[1], 2)] if offset else None}
         self.status_pub.publish(String(data=json.dumps(status)))
 
-    def tick(self):
-        if self.site is None or self.pending is not None or not self.fromll.service_is_ready():
-            return
-        req = FromLL.Request()
-        req.ll_point = GeoPoint(latitude=self.site.lat0, longitude=self.site.lon0, altitude=0.0)
-        self.pending = self.fromll.call_async(req)
-        self.pending.add_done_callback(self.on_anchor)
+    def bolge_isle(self, grid, cokgen, half):
+        """Cokgeni PAY kadar (0.2 m hucrede 0.2..0.4 m) buyuterek gecilmez (100) yapar."""
+        r = max(1, int(bolgeler.PAY / self.resolution))
+        hucre = np.floor((np.array(cokgen) + half) / self.resolution).astype(int)
+        c0, r0 = hucre.min(axis=0) - r - 1
+        c1, r1 = hucre.max(axis=0) + r + 2
+        m = np.zeros((r1 - r0, c1 - c0), np.uint8)
+        cv2.fillPoly(m, [(hucre - [c0, r0]).astype(np.int32)], 1)
+        m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_RECT, (2 * r + 1, 2 * r + 1)))
+        n = grid.shape[0]
+        a0, a1, b0, b1 = max(r0, 0), min(r1, n), max(c0, 0), min(c1, n)
+        if a0 < a1 and b0 < b1:
+            grid[a0:a1, b0:b1][m[a0 - r0:a1 - r0, b0 - c0:b1 - c0] > 0] = 100
 
-    def on_anchor(self, future):
-        self.pending = None
+    def bolge_oku(self):
+        surum = bolgeler.surum()
+        if surum == self.bolge_surum:
+            return
         try:
-            point = future.result().map_point
+            yeni = bolgeler.oku()
+        except Exception as e:
+            self.get_logger().error(f'girilmez bolgeler okunamadi, eldekiler geciyor: {e}', throttle_duration_sec=30.0)
+            return
+        self.bolgeler, self.bolge_surum = yeni, surum
+        self.get_logger().info(f'girilmez bolge: {len(yeni)}')
+        self.pending = None                 # suren cevirme eski listeye ait
+        self.anchor = None
+        self.tick()
+
+    def noktalar(self):
+        """Cevrilecek enlem/boylamlar: harita sifiri (varsa) + butun bolge noktalari."""
+        n = [(self.site.lat0, self.site.lon0)] if self.site is not None else []
+        return n + [(p['lat'], p['lon']) for b in self.bolgeler for p in b['noktalar']]
+
+    def tick(self):
+        if self.pending is not None:
+            if self.get_clock().now().nanoseconds - self.is_t < 10e9:
+                return
+            self.pending = None             # yanit gelmedi, yeniden dene
+        n = self.noktalar()
+        if not n:
+            if self.anchor is None:         # harita da bolge de yok (ya da hepsi silindi)
+                self.anchor, self.bolge_map = [], []
+                self.publish_map(None)
+                self.bolge_yayinla()
+            return
+        if not self.fromll.service_is_ready():
+            return
+        self.is_no += 1
+        self.is_t = self.get_clock().now().nanoseconds
+        self.pending = [None] * len(n)
+        for i, (lat, lon) in enumerate(n):
+            req = FromLL.Request()
+            req.ll_point = GeoPoint(latitude=lat, longitude=lon, altitude=0.0)
+            self.fromll.call_async(req).add_done_callback(lambda f, i=i, no=self.is_no: self.on_anchor(f, i, no))
+
+    def on_anchor(self, future, i, no):
+        if no != self.is_no or self.pending is None:
+            return
+        try:
+            q = future.result().map_point
         except Exception as e:
             self.get_logger().warn(f'fromLL failed: {e}')
+            self.pending = None
             return
-        offset = (float(point.x), float(point.y))
-        if not all(math.isfinite(v) for v in offset):
+        if not (math.isfinite(q.x) and math.isfinite(q.y)):
+            self.pending = None
             return
-        if self.anchor is not None and math.hypot(offset[0] - self.anchor[0], offset[1] - self.anchor[1]) < self.reanchor_m:
+        self.pending[i] = (float(q.x), float(q.y))
+        if any(p is None for p in self.pending):
             return
-        self.anchor = offset
+        n, self.pending = self.pending, None
+        if self.anchor and len(self.anchor) == len(n) and \
+                max(math.dist(a, b) for a, b in zip(self.anchor, n)) < self.reanchor_m:
+            return
+        self.anchor = n
+        k = 1 if self.site is not None else 0
+        self.bolge_map = []
+        for b in self.bolgeler:
+            self.bolge_map.append(n[k:k + len(b['noktalar'])])
+            k += len(b['noktalar'])
+        offset = n[0] if self.site is not None else None
         self.publish_map(offset)
+        self.bolge_yayinla()
         if self.timer.timer_period_ns < int(15e9):
             self.timer.cancel()
             self.timer = self.create_timer(15.0, self.tick)
-        self.get_logger().info(f'site map anchored at map ({offset[0]:.2f}, {offset[1]:.2f})')
+        if offset:
+            self.get_logger().info(f'site map anchored at map ({offset[0]:.2f}, {offset[1]:.2f})')
+        self.get_logger().info(f'girilmez bolge haritada: {len(self.bolge_map)}')
+
+    def bolge_yayinla(self):
+        """Haritadan sonra yayinlanir. frame 'map'; stamp yerine surum: web dosyayla karsilastirir."""
+        y = Path()
+        y.header.frame_id = 'map'
+        t = int(self.bolge_surum or 0)
+        y.header.stamp.sec, y.header.stamp.nanosec = t // 10**9, t % 10**9
+        for k, c in enumerate(self.bolge_map):
+            for px, py in c:
+                p = PoseStamped()
+                p.header.frame_id = 'map'
+                p.pose.position.x, p.pose.position.y, p.pose.position.z = px, py, float(k)
+                p.pose.orientation.w = 1.0
+                y.poses.append(p)
+        self.bolge_pub.publish(y)
 
 
 def main(args=None):

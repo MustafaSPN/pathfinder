@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#111827">
 <title>Pathfinder</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/style.css?v=20261221104209">
+<link rel="stylesheet" href="/static/style.css?v=20261221140000">
 </head>
 <body>
 
@@ -87,6 +87,20 @@
         <p class="hint" id="homeTxt"></p>
         <button class="big" id="goHome">Eve dön</button>
         <div class="row eq"><button id="homeHere">Aracın yerini ev yap</button><button id="homePick">Haritadan seç</button></div>
+      </section>
+
+      <section>
+        <div class="between"><h2>Girilmez bölgeler</h2><button id="zNew">Yeni bölge çiz</button></div>
+        <div class="box" id="zEdit" hidden>
+          <input id="zName" maxlength="40" placeholder="Bölge adı" aria-label="Bölge adı">
+          <p class="hint">Haritaya dokunarak bölgenin çevresini çizin. Noktaları sürükleyebilir, üstüne dokunup silebilirsiniz.</p>
+          <p class="hint">Daha hassas çizim için aracı kenar boyunca kumandayla sürün, köşelerde bölge hangi yandaysa o düğmeye basın.</p>
+          <div class="row eq"><button id="zLeft">Aracın solu</button><button id="zRight">Aracın sağı</button></div>
+          <p class="wrn" id="zGps" hidden></p>
+          <div class="row eq"><button id="zUndo">Son noktayı sil</button><button id="zCancel">Vazgeç</button><button class="primary" id="zSave">Kaydet</button></div>
+        </div>
+        <p class="hint" id="zHint">Araç kendi giderken bu bölgelere girmez, kenarından yaklaşık yarım metre uzak durur. Kumandayla ve joystickle sürerken geçerli değildir.</p>
+        <div class="list" id="zones"></div>
       </section>
 
       <section>
@@ -184,7 +198,7 @@
 
 <script>
 // Harita kitaplığı internetten gelir. Gelmezse sayfa haritasız açılır: STOP ve diğer sekmeler çalışır.
-(() => { let done = false; const go = () => { if (done) return; done = true; const a = document.createElement("script"); a.src = "/static/app.js?v=20261221104209"; document.body.append(a); };
+(() => { let done = false; const go = () => { if (done) return; done = true; const a = document.createElement("script"); a.src = "/static/app.js?v=20261221140000"; document.body.append(a); };
   const l = document.createElement("script"); l.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; l.onload = l.onerror = go; document.body.append(l); setTimeout(go, 5000); })();
 </script>
 </body>
