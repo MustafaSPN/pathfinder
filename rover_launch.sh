@@ -29,11 +29,13 @@ ROAD_NAV2="${ROAD_NAV2:-0}"
 
 # Her pencerenin ciktisi buraya yazilir (sonradan inceleme icin)
 LOGDIR="$HOME/ros2_ws/kayitlar/loglar/$(date +%Y%m%d_%H%M%S)"
-pencere_log() { tmux pipe-pane -o "cat >> $LOGDIR/$1.log"; }
+pencere_log() { tmux pipe-pane -o "cat >> $LOGDIR/$1.log"; tmux set -p @birim "$1"; }
+# Asil komutu pencereye yazar ve saklar: rover_yardimci.py pencereyi ayni komutla yeniden baslatir
+calistir() { tmux set -p @komut "$1"; tmux send-keys "$1" C-m; }
 # ---------------
 
 # Konteynerdeki rover surecleri (tmux kapansa bile bunlar yasamaya devam eder)
-SURECLER="ros2 launch|ros2 run|ros2 bag|micro_ros_agent|uvicorn"
+SURECLER="ros2 launch|ros2 run|ros2 bag|micro_ros_agent|uvicorn|kare_kayit[.]py"
 
 calisanlar() {
     docker exec $CONTAINER pgrep -af "$SURECLER" 2>/dev/null | grep -v pgrep
@@ -81,6 +83,8 @@ tmux kill-session -t $SESSION 2>/dev/null
 
 echo "Rover Sistemleri Baslatiliyor... (MK-mini, IMU=$IMU, OAK=$OAK, KAMERA=$KAMERA, TARAMA=$TARAMA, HARITA=$HARITA, ROAD_PERCEPTION=$ROAD_PERCEPTION, ROAD_NAV2=$ROAD_NAV2, PERSON_FOLLOWER=$PERSON_FOLLOWER, NTRIP=$NTRIP, loglar: $LOGDIR)"
 mkdir -p "$LOGDIR"
+# Son ayarlar: web'den ve Pi acilisinda yeniden baslatma ayni ayarlarla yapilir (tools/rover_yardimci.py)
+for a in NTRIP IMU OAK KAMERA TARAMA HARITA ROAD_PERCEPTION PERSON_FOLLOWER ROAD_NAV2; do echo "$a=${!a}"; done > "$HOME/.rover_son_ayar"
 
 # ---------------------------------------------------------
 # 1. PENCERE (SOL UST): Micro-ROS
@@ -93,7 +97,7 @@ tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
 tmux send-keys "cd ~/microros_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
-tmux send-keys "ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyACM0 --baudrate 115200" C-m
+calistir "ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyACM0 --baudrate 115200"
 
 
 # ---------------------------------------------------------
@@ -106,7 +110,7 @@ tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
 tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
-tmux send-keys "ros2 launch rover_bringup rover.launch.py" C-m
+calistir "ros2 launch rover_bringup rover.launch.py"
 
 
 # ---------------------------------------------------------
@@ -120,7 +124,7 @@ tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
 tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
-tmux send-keys "ros2 launch rover_bringup navigation.launch.py" C-m
+calistir "ros2 launch rover_bringup navigation.launch.py"
 
 
 # ---------------------------------------------------------
@@ -137,7 +141,7 @@ sleep $DELAY
 tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
 tmux send-keys "cd apps/pathfinder_webapp/backend/" C-m
 # acik tarayici baglantisi (WebSocket/kamera) kapanisi bekletmesin: en fazla 3 sn
-tmux send-keys "python3 -m uvicorn app:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 3" C-m
+calistir "python3 -m uvicorn app:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 3"
 
 
 # ---------------------------------------------------------
@@ -151,7 +155,7 @@ if [ "$HARITA" = "1" ]; then
     tmux send-keys "docker exec -it $CONTAINER bash" C-m
     sleep $DELAY
     tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
-    tmux send-keys "ros2 launch rover_bringup rtabmap.launch.py yeni:=true db:=/root/ros2_ws/kayitlar/harita/canli_$(date +%Y%m%d_%H%M%S).db" C-m
+    calistir "ros2 launch rover_bringup rtabmap.launch.py yeni:=true db:=/root/ros2_ws/kayitlar/harita/canli_$(date +%Y%m%d_%H%M%S).db"
 fi
 
 
@@ -168,7 +172,7 @@ if [ "$OAK" = "1" ]; then
     RP=false; [ "$ROAD_PERCEPTION" = "1" ] && RP=true
     PF=false; [ "$PERSON_FOLLOWER" = "1" ] && PF=true
     RN=false; [ "$ROAD_NAV2" = "1" ] && RN=true
-    tmux send-keys "ros2 launch rover_bringup oak.launch.py road_perception:=$RP road_nav2:=$RN person_follower:=$PF" C-m
+    calistir "ros2 launch rover_bringup oak.launch.py road_perception:=$RP road_nav2:=$RN person_follower:=$PF"
 elif [ "$KAMERA" = "1" ]; then
     tmux split-window -v
     pencere_log 6_kamera
@@ -176,7 +180,7 @@ elif [ "$KAMERA" = "1" ]; then
     sleep $DELAY
     tmux send-keys "cd ~/ros2_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
     SC=true; [ "$TARAMA" = "0" ] && SC=false
-    tmux send-keys "ros2 launch rover_bringup oak.launch.py scan:=$SC road_perception:=false person_follower:=false" C-m
+    calistir "ros2 launch rover_bringup oak.launch.py scan:=$SC road_perception:=false person_follower:=false"
 fi
 
 

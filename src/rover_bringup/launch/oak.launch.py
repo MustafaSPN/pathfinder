@@ -57,6 +57,7 @@ def generate_launch_description():
             package='rover_bringup',
             executable='oak_scan',
             name='oak_scan',
+            respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             condition=IfCondition(lc('scan')),
             output='screen',
             parameters=[{

@@ -1,0 +1,14 @@
+/oak:
+  ros__parameters:
+    pipeline_gen:
+      i_pipeline_type: RGBD
+      i_nn_type: none
+      i_enable_imu: true
+    rgb:
+      i_fps: 15.0
+      i_width: 640
+      i_height: 400
+    left:
+      i_fps: 15.0
+    right:
+      i_fps: 15.0

@@ -60,6 +60,7 @@ def generate_launch_description():
             package='rover_bringup',
             executable='mkmini_aux',
             name='mkmini_aux',
+            respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             output='screen',
             parameters=[{
                 'turn_signal': lc('turn_signal'),
@@ -73,6 +74,7 @@ def generate_launch_description():
             package='robot_state_publisher',
             executable='robot_state_publisher',
             name='robot_state_publisher',
+            respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             output='screen',
             parameters=[{'robot_description': robot_desc}]
         ),
@@ -80,6 +82,7 @@ def generate_launch_description():
             package='twist_mux',
             executable='twist_mux',
             name='twist_mux',
+            respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             output='screen',
             parameters=[twist_mux_config],
             # twist_mux YAML'daki output.topic'i kullanmiyor: cikis remap ile direksiyon kilidine
@@ -90,12 +93,14 @@ def generate_launch_description():
             package='rover_bringup',
             executable='steer_gate',
             name='steer_gate',
+            respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             output='screen',
         ),
         Node(
             package='rover_bringup',
             executable='geo_map',
             name='geo_map',
+            respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             output='screen',
             # MK-mini: Hybrid-A* 0.5 m hucrede kaba yol uretiyordu (hucre merkezine oturma -> 25 cm zigzag).
             # 0.2 m x 400 m = yine 2000x2000 hucre (bellek/CPU ayni); saha haritasi ~80x150 m.
@@ -129,6 +134,7 @@ def generate_launch_description():
             package='swegeo_driver',
             executable='swegeo_node',
             name='swegeo_gps_driver',
+            respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             output='screen',
             parameters=[{
                 'port': '/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0',

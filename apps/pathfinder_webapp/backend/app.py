@@ -34,6 +34,8 @@ from std_msgs.msg import Bool, String, UInt8
 from rclpy.qos import qos_profile_sensor_data
 from visualization_msgs.msg import Marker, MarkerArray
 
+import arayuz_ek
+
 try:
     from rover_bringup.site_map import load_site_map
 except Exception:
@@ -91,6 +93,12 @@ app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 @app.get("/")
 def root():
     return FileResponse(str(FRONTEND_DIR / "index.html"), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/eski")
+def eski():
+    # 2026-12-21 oncesi arayuz (yedek)
+    return FileResponse(str(FRONTEND_DIR / "eski.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/harita")
@@ -248,6 +256,16 @@ class WebBridgeNode(Node):
         self._fallback_active = False
         self._current_goal_handle = None
         self._stopped = False
+        # 2026-12-21: duraklat/devam + gorev hazirlanirken STOP/iptal (sira degisirse hedef gonderilmez)
+        self._seq = 0
+        self._pending = False
+        self._paused: Optional[Dict[str, Any]] = None
+        self._mission_xy: List[Dict[str, float]] = []
+        self._olaylar: List[Dict[str, str]] = []
+        self._olay_v = 0
+        self._rec_auto_t: Optional[float] = None
+        self._rec_kare = None
+        self._rec_ad = ""
 
         self._follower: Dict[str, Any] = {}
         self._follower_ts = 0.0
@@ -649,6 +667,19 @@ class WebBridgeNode(Node):
             h["disk_free_gb"] = round(shutil.disk_usage(os.path.expanduser('~/ros2_ws')).free / 1e9, 1)
         except Exception:
             h["disk_free_gb"] = None
+        try:
+            mem = {k: int(v.split()[0]) for k, v in (s.split(':') for s in open('/proc/meminfo').read().splitlines()[:5])}
+            h["mem_pct"] = round(100 * (1 - mem["MemAvailable"] / mem["MemTotal"]))
+            h["uptime_s"] = int(float(open('/proc/uptime').read().split()[0]))
+        except Exception:
+            h["mem_pct"] = h["uptime_s"] = None
+        # gorevle birlikte acilan kayit, gorev bittikten 5 s sonra kapanir
+        if self._rec_auto_t is not None and self._rec_dir:
+            if self.gorev_var():
+                self._rec_auto_t = time.time()
+            elif time.time() - self._rec_auto_t > 5.0:
+                self._rec_auto_t = None
+                threading.Thread(target=self.stop_recording, daemon=True).start()
         h["source"] = self._active_source()
         h["collision"] = self._collision_state()
         h["perception"] = dict(self._oak_status)
@@ -672,7 +703,42 @@ class WebBridgeNode(Node):
                 self._event("recording", "BAG_EXITED")
                 self._rec_proc = None
 
+    def olay(self, metin: str):
+        self._olaylar = [{"t": datetime.now().strftime("%H:%M:%S"), "m": metin}] + self._olaylar[:59]
+        self._olay_v += 1
+
+    def gorev_var(self) -> bool:
+        return self._current_goal_handle is not None or self._pending or self._paused is not None
+
+    def arac_hizi(self) -> float:
+        v = self._veh.get("v") if time.time() - self._veh_ts < 2.0 else None
+        return float(v if v is not None else self._vx)
+
+    def _olay_cevir(self, kind, value):
+        if kind == "mission" and isinstance(value, dict):
+            if "started" in value:
+                return f"Görev başladı, {value['started']} nokta"
+            if "relative_goal" in value:
+                return "Belirli mesafe sürüşü başladı"
+            if "fallback_route" in value:
+                return "Yol kapalı, çevresinden rota aranıyor"
+            if "result" in value:
+                return {"SUCCEEDED": "Görev tamamlandı", "CANCELED": "Görev iptal edildi",
+                        "ABORTED": "Görev başarısız oldu"}.get(value["result"])
+        if kind == "stop":
+            return "STOP verildi" if value == "PRESSED" else "STOP kaldırıldı"
+        if kind == "collision" and value == "STOP":
+            return "Engel koruması aracı durdurdu"
+        if kind == "driver" and value == "PERCEPTION_LOSS":
+            return "Kamera verisi kesildi, araç durduruldu"
+        if kind == "recording":
+            return {"STARTED": "Kayıt başladı", "STOPPED": "Kayıt tamamlandı", "BAG_EXITED": "Kayıt beklenmedik şekilde durdu"}.get(value)
+        return None
+
     def _event(self, kind: str, value: Any):
+        metin = self._olay_cevir(kind, value)
+        if metin:
+            self.olay(metin)
         if not self._rec_dir:
             return
         try:
@@ -682,15 +748,30 @@ class WebBridgeNode(Node):
         except OSError:
             pass
 
-    def start_recording(self) -> Dict[str, Any]:
+    def start_recording(self, topics=None, name="", note="") -> Dict[str, Any]:
         if self._rec_proc is not None:
             return {"ok": False, "error": "kayıt zaten açık"}
+        if topics is not None:
+            topics = [t for t in topics if t in arayuz_ek.ADLAR]
+            if not topics:
+                return {"ok": False, "error": "kaydedilecek veri seçilmedi"}
+        if shutil.disk_usage(RECORDING_ROOT).free < 3e9:
+            return {"ok": False, "error": "Pi'de yer kalmadı"}
         d = os.path.join(RECORDING_ROOT, datetime.now().strftime('%Y%m%d_%H%M%S'))
         os.makedirs(d, exist_ok=True)
         log = open(os.path.join(d, 'bag_record.log'), 'w')
         self._rec_proc = subprocess.Popen(
-            ['ros2', 'bag', 'record', '-a', '-x', RECORDING_EXCLUDE, '-o', os.path.join(d, 'bag')],
+            ['ros2', 'bag', 'record', '-o', os.path.join(d, 'bag')]
+            + (['-a', '-x', RECORDING_EXCLUDE] if topics is None else list(topics)),
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        # /kayit/rgb ve /kayit/derinlik'i (saniyede 1 kare) bu betik uretir
+        betik = os.path.join(RECORDING_ROOT, 'bag', 'kare_kayit.py')
+        if topics and any(t.startswith('/kayit/') for t in topics) and os.path.isfile(betik) \
+                and self.count_publishers('/kayit/rgb') == 0:
+            self._rec_kare = subprocess.Popen(['python3', betik], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        self._rec_ad = name or datetime.now().strftime('%d.%m.%Y %H:%M')
+        arayuz_ek._bilgi_yaz(Path(d), name=self._rec_ad, note=note)
+        self._rec_auto_t = None
         self._rec_dir = d
         self._rec_t0 = time.time()
         self._event("recording", "STARTED")
@@ -710,6 +791,17 @@ class WebBridgeNode(Node):
                     os.killpg(self._rec_proc.pid, signal.SIGKILL)
                 except Exception:
                     pass
+        if self._rec_kare is not None:
+            try:
+                os.killpg(self._rec_kare.pid, signal.SIGINT)
+                self._rec_kare.wait(timeout=5)
+            except Exception:
+                try:
+                    os.killpg(self._rec_kare.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+            self._rec_kare = None
+        self._rec_auto_t = None
         d = self._rec_dir
         self._rec_proc = None
         self._rec_dir = None
@@ -727,7 +819,7 @@ class WebBridgeNode(Node):
                     size += os.path.getsize(os.path.join(root_dir, fn))
                 except OSError:
                     pass
-        return {"active": True, "name": os.path.basename(self._rec_dir),
+        return {"active": True, "name": self._rec_ad or os.path.basename(self._rec_dir),
                 "duration_s": int(time.time() - self._rec_t0), "size_mb": round(size / 1e6, 1),
                 "bag_running": self._rec_proc is not None}
 
@@ -785,14 +877,15 @@ class WebBridgeNode(Node):
             "site_map": self._site_status,
             "mission_state": self._mission_state,
             "stopped": self._stopped,
-            "mission_active": self._current_goal_handle is not None,
+            "mission_active": self.gorev_var(),
             "trace_count": len(self._trace),
             "path": self._current_path_ll,
             "health": self._health,
             "obstacles": self._obstacle_points(),
             "recording": self.recording_status(),
             "mission": {"n": self._mission_n, "mode": "PLANNER" if self.use_planner_mission else "STRAIGHT",
-                        "fallback": self._fallback_active, **self._mission_fb},
+                        "fallback": self._fallback_active, "paused": self._paused is not None,
+                        "planning": self._pending, **self._mission_fb},
             "follower": self._follower if now - self._follower_ts < 2.0 else {"state": "OFFLINE"},
             "road": self._road if now - self._road_ts < 3.0 else {"ready": False},
             "readiness": self._readiness(),
@@ -851,6 +944,9 @@ class WebBridgeNode(Node):
         for _ in range(5):
             self.cmd_pub.publish(msg)
         self._stopped = True
+        self._seq += 1
+        self._pending = False
+        self._paused = None
         self.follower_pub.publish(String(data="stop"))
         if self._cancel_current_goal():
             self._mission_fb["result"] = "CANCELED_BY_STOP"
@@ -872,6 +968,9 @@ class WebBridgeNode(Node):
     def _prepare_new_mission(self, n: int, remaining_m=None):
         if self._stopped:
             raise RuntimeError("STOP aktif: önce STOP'u kaldırın")
+        self._seq += 1
+        self._paused = None
+        self._pending = True
         self._cancel_current_goal()
         self._current_path_ll = []
         self._mission_n = n
@@ -1056,8 +1155,22 @@ class WebBridgeNode(Node):
         goal.goal_checker_id = 'goal_checker'
         return self._follow_client.send_goal_async(goal, feedback_callback=self._on_follow_fb)
 
-    async def _await_acceptance(self, future):
+    def _hala_gecerli(self, seq):
+        """Hazirlik sirasinda STOP/iptal/yeni gorev geldiyse hedef gonderilmez (2026-12-21)."""
+        if seq != self._seq or self._stopped:
+            raise RuntimeError("Görev başlamadan durduruldu")
+
+    def _hazirlik_bitti(self, seq, hata=False):
+        if seq == self._seq:
+            self._pending = False
+            if hata and self._current_goal_handle is None and self._mission_state != "MISSION_REJECTED":
+                self._mission_state = "MISSION_ABORTED"
+
+    async def _await_acceptance(self, future, seq):
         gh = await wait_future(future)
+        if gh.accepted and (seq != self._seq or self._stopped):
+            gh.cancel_goal_async()
+            raise RuntimeError("Görev başlamadan durduruldu")
         if not gh.accepted:
             self._mission_state = "MISSION_REJECTED"
             raise RuntimeError("Nav2 görevi reddetti")
@@ -1066,6 +1179,15 @@ class WebBridgeNode(Node):
         gh.get_result_async().add_done_callback(lambda f, h=gh: self._on_mission_result(f, h))
 
     async def relative_goal(self, forward: float, left: float, mode: str):
+        seq = self._seq + 1                 # _prepare_new_mission bir artirir
+        try:
+            await self._relative_goal(forward, left, mode)
+        except BaseException:
+            self._hazirlik_bitti(seq, True)
+            raise
+        self._hazirlik_bitti(seq)
+
+    async def _relative_goal(self, forward: float, left: float, mode: str):
         pose = self._fresh_map_pose()
         if pose is None:
             raise RuntimeError("map konumu yok (/odometry/global gelmiyor)")
@@ -1073,18 +1195,94 @@ class WebBridgeNode(Node):
         tx = x + forward * math.cos(yaw) - left * math.sin(yaw)
         ty = y + forward * math.sin(yaw) + left * math.cos(yaw)
         self._prepare_new_mission(1, round(math.hypot(forward, left), 1))
+        seq = self._seq
+        self._mission_xy = [{'x': tx, 'y': ty}]
         self.use_planner_mission = mode == "PLANNER"
         self._event("mission", {"relative_goal": [forward, left], "mode": mode})
         self.get_logger().info(f"relative goal {forward} m forward, {left} m left -> ({tx:.2f}, {ty:.2f}), {mode}")
         if self.use_planner_mission:
             poses = await self._free_heading_poses([self._make_pose(tx, ty, math.atan2(ty - y, tx - x))])
+            self._hala_gecerli(seq)
             future = self._send_planner_goal(poses)
         else:
             future = self._send_straight_goal([{'x': x, 'y': y}, {'x': tx, 'y': ty}])
-        await self._await_acceptance(future)
+        await self._await_acceptance(future, seq)
+
+    def pause_mission(self):
+        """Hedef iptal edilir (Nav2 durdurur), kalan noktalar saklanir; resume_mission onlarla yeniden planlar."""
+        if self._pending:
+            raise RuntimeError("Rota hazırlanıyor, birkaç saniye sonra deneyin")
+        gh = self._current_goal_handle
+        if gh is None or not self._mission_xy:
+            raise RuntimeError("Duraklatılacak görev yok")
+        pts = self._mission_xy
+        duz = not self.use_planner_mission or self._fallback_active
+        if not duz:
+            kalan = int(self._mission_fb.get("remaining_points") or 1)
+            pts = pts[-max(1, min(kalan, len(pts))):]
+        elif len(pts) > 1 and self._fresh_map_pose() is not None:
+            # duz cizgi: araca en yakin ayagin ucundan devam
+            _, x, y, _ = self._fresh_map_pose()
+            en_i, en_d = 0, float('inf')
+            for i in range(len(pts) - 1):
+                ax, ay, bx, by = pts[i]['x'], pts[i]['y'], pts[i + 1]['x'], pts[i + 1]['y']
+                l2 = (bx - ax) ** 2 + (by - ay) ** 2
+                f = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2))
+                u = math.hypot(ax + f * (bx - ax) - x, ay + f * (by - ay) - y)
+                if u < en_d:
+                    en_i, en_d = (i if f <= 0.0 else i + 1), u
+            pts = pts[en_i:]
+        self._paused = {"xy": pts, "mode": "STRAIGHT" if duz else "PLANNER", "n": self._mission_n}
+        self._mission_fb["remaining_points"] = len(pts)
+        self._seq += 1
+        self._fallback_active = False
+        self._current_goal_handle = None
+        gh.cancel_goal_async()
+        self._current_path_ll = []
+        self._mission_state = "PAUSED"
+        self.olay("Görev duraklatıldı")
+
+    async def resume_mission(self):
+        p = self._paused
+        if p is None:
+            raise RuntimeError("Duraklatılmış görev yok")
+        self._prepare_new_mission(len(p["xy"]))
+        seq = self._seq
+        self._mission_n = p["n"]
+        self._mission_xy = p["xy"]
+        self.use_planner_mission = p["mode"] == "PLANNER"
+        try:
+            pose = self._fresh_map_pose()
+            if pose is None:
+                raise RuntimeError("Konum yok, görev devam edemez")
+            if self.use_planner_mission:
+                poses = await self._free_heading_poses(self._build_wp_poses(p["xy"]))
+                self._hala_gecerli(seq)
+                future = self._send_planner_goal(poses)
+            else:
+                future = self._send_straight_goal([{'x': pose[1], 'y': pose[2]}] + p["xy"])
+            await self._await_acceptance(future, seq)
+            self.olay("Görev devam ediyor")
+        except BaseException:
+            if seq == self._seq and not self._stopped:      # kosul duzelince yeniden denenebilsin
+                self._paused = p
+                self._mission_state = "PAUSED"
+            raise
+        finally:
+            self._hazirlik_bitti(seq)
 
     async def send_mission_latlon(self, waypoints: List[Dict[str, float]], mode: Optional[str] = None):
+        seq = self._seq + 1                 # _prepare_new_mission bir artirir
+        try:
+            await self._send_mission_latlon(waypoints, mode)
+        except BaseException:
+            self._hazirlik_bitti(seq, True)
+            raise
+        self._hazirlik_bitti(seq)
+
+    async def _send_mission_latlon(self, waypoints: List[Dict[str, float]], mode: Optional[str] = None):
         self._prepare_new_mission(len(waypoints))
+        seq = self._seq
         if mode in ("PLANNER", "STRAIGHT"):
             self.use_planner_mission = mode == "PLANNER"
         self._event("mission", {"started": len(waypoints), "mode": mode})
@@ -1095,19 +1293,25 @@ class WebBridgeNode(Node):
                 points.append({'x': mx, 'y': my})
         if not points:
             raise RuntimeError("hiçbir nokta harita koordinatına çevrilemedi")
+        if len(points) != len(waypoints):
+            raise RuntimeError("bazı noktalar harita koordinatına çevrilemedi, görev gönderilmedi")
+        self._mission_xy = list(points)
         poses = self._build_wp_poses(points)
         self.publish_markers(poses)
         if self.use_planner_mission:
-            future = self._send_planner_goal(await self._free_heading_poses(poses))
+            poses = await self._free_heading_poses(poses)
+            self._hala_gecerli(seq)
+            future = self._send_planner_goal(poses)
         else:
             if self._lat and self._lon:
                 rx, ry = await self.to_map(self._lat, self._lon)
                 if rx is not None:
                     points.insert(0, {'x': rx, 'y': ry})
+            self._hala_gecerli(seq)
             future = self._send_straight_goal(points)
         self.get_logger().info(f"mission with {len(waypoints)} waypoints sent "
                                f"({'planner' if self.use_planner_mission else 'straight'})")
-        await self._await_acceptance(future)
+        await self._await_acceptance(future, seq)
 
     def _on_nav_fb(self, fb):
         f = fb.feedback
@@ -1125,7 +1329,8 @@ class WebBridgeNode(Node):
         except Exception:
             status = -1
         result = RESULT_NAMES.get(status, f"STATUS_{status}")
-        if gh is not None and self._current_goal_handle is not None and gh is not self._current_goal_handle:
+        if gh is not None and gh is not self._current_goal_handle:
+            # duraklatilan / yerine yenisi verilen gorevin gec gelen sonucu
             self._event("mission", {"stale_result": result})
             return
         if self._stopped:
@@ -1190,8 +1395,14 @@ class WebBridgeNode(Node):
 
     def cancel_mission(self):
         gh = self._current_goal_handle
+        hazir = self._pending or self._paused is not None
+        self._seq += 1
+        self._pending = False
+        self._paused = None
         if gh is None:
-            self._mission_state = "IDLE"
+            self._mission_state = "MISSION_CANCELED" if hazir else "IDLE"
+            if hazir:
+                self.olay("Görev iptal edildi")
             return
         gh.cancel_goal_async().add_done_callback(lambda f, h=gh: self._on_cancel_done(h))
         self._mission_state = "CANCELLING"
@@ -1203,6 +1414,7 @@ class WebBridgeNode(Node):
         self._mission_fb["result"] = "CANCELED"
         self._current_path_ll = []
         self._current_goal_handle = None
+        self._event("mission", {"result": "CANCELED"})
 
     def publish_cmd_vel_joy(self, linear_x: float, angular_z_deg: float):
         lin = max(-self.joy_max_linear, min(self.joy_max_linear, float(linear_x)))
@@ -1341,6 +1553,8 @@ async def camera_status():
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
+    yeni = ws.query_params.get("v") == "2"
+    olay_sent = -1
     sent = 0
     obs_sent = -1
     try:
@@ -1356,6 +1570,12 @@ async def ws_endpoint(ws: WebSocket):
             if ros_node._obs_v != obs_sent:
                 obs_sent = ros_node._obs_v
                 t["obstacle_map"] = ros_node._obs_ll
+            if yeni:                                  # yeni arayuz kullanmiyor: mobil veri bosa gitmesin
+                for k in ("obstacles", "follower", "road"):
+                    t.pop(k, None)
+                if ros_node._olay_v != olay_sent:
+                    olay_sent = ros_node._olay_v
+                    t["events"] = ros_node._olaylar
             await ws.send_text(json.dumps(t, separators=(",", ":")))
             await asyncio.sleep(0.2)
     except Exception:
@@ -1405,6 +1625,13 @@ async def api_mission(payload: Dict[str, Any]):
     if not isinstance(wps, list) or not wps:
         return {"ok": False, "error": "nokta yok"}
     try:
+        if payload.get("auto_record") and not ros_node._rec_dir:
+            r = await asyncio.get_event_loop().run_in_executor(
+                None, ros_node.start_recording, payload.get("topics") or None, "Görev " + datetime.now().strftime("%d.%m %H:%M"), "")
+            if r.get("ok"):
+                ros_node._rec_auto_t = time.time()
+            else:
+                ros_node.olay("Kayıt başlatılamadı: " + str(r.get("error")))
         await ros_node.send_mission_latlon(wps, payload.get("mode"))
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -1439,7 +1666,8 @@ async def api_person_follow(payload: Dict[str, Any]):
 @app.post("/api/recording")
 async def api_recording(payload: Dict[str, Any]):
     if payload.get("active"):
-        return ros_node.start_recording()
+        return await asyncio.get_event_loop().run_in_executor(
+            None, ros_node.start_recording, payload.get("topics"), str(payload.get("name") or "")[:60], str(payload.get("note") or "")[:200])
     return await asyncio.get_event_loop().run_in_executor(None, ros_node.stop_recording)
 
 
@@ -1460,7 +1688,7 @@ async def api_clear_trace():
 async def api_cmd_vel_joy(payload: Dict[str, Any]):
     linear = float(payload.get("linear", 0.0))
     angular = float(payload.get("angular", 0.0))
-    if ros_node._current_goal_handle is not None:
+    if ros_node._current_goal_handle is not None or (ros_node._pending and (linear or angular)):
         ros_node.cancel_mission()
     if ros_node._mission_state == "PERSON_FOLLOW" and (abs(linear) > 0.01 or abs(angular) > 0.5):
         ros_node.person_follow("stop")
@@ -1558,3 +1786,6 @@ async def api_missions_delete(name: str):
         return {"ok": False, "error": "görev bulunamadı"}
     path.unlink()
     return {"ok": True}
+
+
+arayuz_ek.kur(app, lambda: ros_node)
