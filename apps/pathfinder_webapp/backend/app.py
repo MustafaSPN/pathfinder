@@ -335,6 +335,8 @@ class WebBridgeNode(Node):
         self.create_subscription(Bool, '/mkmini/estop_state', self._on_veh_estop, qos_profile_sensor_data)
         self._konum = (0.0, False)      # (zaman, kotu): localization_filter'in GPS sicrama korumasi
         self.create_subscription(String, '/konum_durumu', self._on_konum, 10)
+        self._atlanan = set()           # ustu kapali oldugu icin atlanan noktalar (rover_bt KapaliNokta)
+        self.create_subscription(String, '/nokta_durumu', self._on_nokta, 10)
         # Istenen isik modu (mkmini_aux ya da bu panel yayinlar). ESP durumundaki cmd.turn anlik cikistir
         # (otomatik modda duz giderken 0), istenen mod oradan okunamaz.
         self._turn_req: Optional[int] = None
@@ -597,6 +599,24 @@ class WebBridgeNode(Node):
         if kotu != self._konum[1]:
             self.olay(f"GPS konumu güvenilmez, araç bekletiliyor ({d.get('neden', '')})" if kotu else "GPS konumu düzeldi, araç serbest")
         self._konum = (time.time(), kotu)
+
+    def _on_nokta(self, msg):
+        """Davranis agaci: ustunde engel olan ara nokta atlandi / son nokta kapali."""
+        try:
+            d = json.loads(msg.data)
+            x, y, son = float(d["x"]), float(d["y"]), bool(d["son"])
+        except (ValueError, KeyError, TypeError):
+            return
+        pts = self._mission_xy or []
+        if self._current_goal_handle is None or not pts:
+            return
+        if son:
+            self.olay("Son noktanın üstünde engel var, araç ulaşabildiği yerde durdu")
+            self.cancel_mission()
+            return
+        i = min(range(len(pts)), key=lambda k: math.hypot(pts[k]['x'] - x, pts[k]['y'] - y))
+        self._atlanan.add((pts[i]['x'], pts[i]['y']))
+        self.olay(f"{self._mission_n - len(pts) + i + 1}. noktanın üstünde engel var, atlandı")
 
     def _konum_kotu(self) -> bool:
         return self._konum[1] and time.time() - self._konum[0] < 5.0
@@ -1001,6 +1021,7 @@ class WebBridgeNode(Node):
         self._mission_fb = {"remaining_points": n, "remaining_m": remaining_m, "result": None}
         self.follower_pub.publish(String(data="stop"))
         self._mission_points = []
+        self._atlanan = set()
         self._fallback_active = False
 
     def publish_markers(self, poses):
@@ -1289,6 +1310,7 @@ class WebBridgeNode(Node):
         duz = not self.use_planner_mission or self._fallback_active
         if not duz:
             kalan = int(self._mission_fb.get("remaining_points") or 1)
+            pts = [q for q in pts if (q['x'], q['y']) not in self._atlanan] or pts
             pts = pts[-max(1, min(kalan, len(pts))):]
         elif len(pts) > 1 and self._fresh_map_pose() is not None:
             # duz cizgi: araca en yakin ayagin ucundan devam

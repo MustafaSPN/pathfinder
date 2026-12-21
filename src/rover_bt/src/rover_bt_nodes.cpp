@@ -29,6 +29,7 @@
 #include "geometry_msgs/msg/point_stamped.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "nav_msgs/msg/path.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "nav2_msgs/msg/costmap.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "tf2/utils.h"
@@ -614,8 +615,92 @@ private:
   double t_{0.0}, x_{0.0}, y_{0.0};
 };
 
+/// Uzerinde engel olan gorev noktasi (2026-12-21): nokta park etmis arabanin ustundeydi, rota cizilemeyip gorev dustu.
+/// Arac 'mesafe'den yakinken nokta 'sure' boyunca kapaliysa ara nokta listeden silinir, son nokta /nokta_durumu ile
+/// panele bildirilir (panel gorevi bitirir). bekle=true: rota cizilemedi, karar verilene kadar yerinde bekler.
+class KapaliNokta : public BT::StatefulActionNode
+{
+public:
+  using Hedefler = std::vector<geometry_msgs::msg::PoseStamped>;
+  KapaliNokta(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::StatefulActionNode(n, c), node_(c.blackboard->get<rclcpp::Node::SharedPtr>("node")), harita_(node_)
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+    pub_ = node_->create_publisher<std_msgs::msg::String>("/nokta_durumu", rclcpp::QoS(5).reliable());
+  }
+  static BT::PortsList providedPorts()
+  {
+    return {BT::BidirectionalPort<Hedefler>("goals"), BT::InputPort<double>("mesafe", 5.0, "m"),
+      BT::InputPort<double>("pay", 0.10, "govde cevresine pay, m"), BT::InputPort<double>("sure", 5.0, "s"),
+      BT::InputPort<bool>("bekle", false, "kapali noktada karar verilene kadar bekle")};
+  }
+  BT::NodeStatus onStart() override {return bak();}
+  BT::NodeStatus onRunning() override {return bak();}
+  void onHalted() override {}
+
+private:
+  BT::NodeStatus bak()
+  {
+    Hedefler h;
+    double mesafe = 5.0, pay = 0.10, sure = 5.0;
+    bool bekle = false;
+    getInput("mesafe", mesafe); getInput("pay", pay); getInput("sure", sure); getInput("bekle", bekle);
+    geometry_msgs::msg::PoseStamped p;
+    geometry_msgs::msg::TransformStamped tr;
+    if (!getInput("goals", h) || h.empty() || !harita_.guncel() ||
+      !nav2_util::getCurrentPose(p, *tf_, h[0].header.frame_id, "base_link", 0.1)) {return BT::NodeStatus::SUCCESS;}
+    try {
+      tr = tf_->lookupTransform(harita_.cerceve(), h[0].header.frame_id, tf2::TimePointZero);
+    } catch (const tf2::TransformException &) {
+      return BT::NodeStatus::SUCCESS;
+    }
+    const double ty = tf2::getYaw(tr.transform.rotation), tc = std::cos(ty), ts = std::sin(ty), t = node_->now().seconds();
+    size_t k = h.size();
+    for (size_t i = 0; i < h.size() && k == h.size(); ++i) {
+      const auto & q = h[i].pose;
+      if (std::hypot(q.position.x - p.pose.position.x, q.position.y - p.pose.position.y) <= mesafe &&
+        harita_.carpar(tc * q.position.x - ts * q.position.y + tr.transform.translation.x,
+        ts * q.position.x + tc * q.position.y + tr.transform.translation.y, yaw(q) + ty, pay)) {k = i;}
+    }
+    if (k == h.size()) {
+      t0_ = -1.0;
+      return BT::NodeStatus::SUCCESS;
+    }
+    const double x = h[k].pose.position.x, y = h[k].pose.position.y;
+    const bool son = k + 1 == h.size();
+    // Baska nokta ya da uzun ara: sayac bastan
+    if (t0_ < 0.0 || std::hypot(x - x_, y - y_) > 0.1 || t - gorulen_ > 6.0) {t0_ = t; x_ = x; y_ = y;}
+    gorulen_ = t;
+    if (t - t0_ < sure) {return bekle ? BT::NodeStatus::RUNNING : BT::NodeStatus::SUCCESS;}
+    if (son && !bekle) {return BT::NodeStatus::SUCCESS;}      // son noktaya rota oldukca yaklasmaya devam
+    std_msgs::msg::String m;
+    m.data = "{\"x\": " + std::to_string(x) + ", \"y\": " + std::to_string(y) + ", \"son\": " + (son ? "true}" : "false}");
+    if (son) {
+      if (t - bildirilen_ > 10.0) {
+        bildirilen_ = t;
+        pub_->publish(m);
+        RCLCPP_WARN(node_->get_logger(), "son nokta kapali: (%.1f, %.1f)", x, y);
+      }
+      // panel gorevi iptal edene kadar kisa bekle; etmezse eskisi gibi kurtarma surer
+      return t - t0_ < sure + 2.0 ? BT::NodeStatus::RUNNING : BT::NodeStatus::SUCCESS;
+    }
+    pub_->publish(m);
+    RCLCPP_WARN(node_->get_logger(), "ara nokta kapali, atlandi: (%.1f, %.1f), kalan %zu", x, y, h.size() - 1);
+    h.erase(h.begin() + static_cast<std::ptrdiff_t>(k));
+    setOutput("goals", h);
+    t0_ = -1.0;
+    return BT::NodeStatus::SUCCESS;
+  }
+  rclcpp::Node::SharedPtr node_;
+  YerelHarita harita_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
+  double t0_{-1.0}, gorulen_{0.0}, bildirilen_{-100.0}, x_{0.0}, y_{0.0};
+};
+
 BT_REGISTER_NODES(factory)
 {
+  factory.registerNodeType<KapaliNokta>("KapaliNokta");
   factory.registerNodeType<IlkTikanma>("IlkTikanma");
   factory.registerNodeType<YolAcik>("YolAcik");
   factory.registerNodeType<KapaliAc>("KapaliAc");

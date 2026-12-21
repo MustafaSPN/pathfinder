@@ -23,6 +23,8 @@
                  bos yolda durup geri gidiyordu. Yeni gorev, engel ya da sapma yine yeniden planlatir. -->
             <ReactiveSequence>
               <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
+              <!-- rover_bt: ustunde 5 s engel duran ara nokta atlanir (park eden araba, 2026-12-21) -->
+              <KapaliNokta goals="{goals}" pay="0.10" sure="5.0" bekle="false"/>
               <Fallback>
                 <ReactiveSequence>
                   <Inverter>
@@ -44,6 +46,8 @@
               <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
               <!-- rover_bt: gecici kapatilan dar yer tek yolsa geri ac (2026-12-21) -->
               <KapaliAc/>
+              <!-- rota yoksa sebebi kapali nokta mi -->
+              <KapaliNokta goals="{goals}" pay="0.25" sure="3.0" bekle="true"/>
             </Sequence>
           </RecoveryNode>
         </RateController>
@@ -68,7 +72,10 @@
               <Sequence>
                 <RecoveryNode number_of_retries="2" name="ReplanAfterFollowFail-Plan">
                   <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
-                  <KapaliAc/>
+                  <Sequence>
+                    <KapaliAc/>
+                    <KapaliNokta goals="{goals}" pay="0.25" sure="3.0" bekle="true"/>
+                  </Sequence>
                 </RecoveryNode>
                 <YolTemizle path="{path}"/>
               </Sequence>
