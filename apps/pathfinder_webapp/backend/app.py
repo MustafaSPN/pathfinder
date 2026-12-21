@@ -333,6 +333,8 @@ class WebBridgeNode(Node):
         self.create_subscription(String, '/mkmini/status', self._on_veh_status, qos_profile_sensor_data)
         self.create_subscription(BatteryState, '/mkmini/battery', self._on_battery, qos_profile_sensor_data)
         self.create_subscription(Bool, '/mkmini/estop_state', self._on_veh_estop, qos_profile_sensor_data)
+        self._konum = (0.0, False)      # (zaman, kotu): localization_filter'in GPS sicrama korumasi
+        self.create_subscription(String, '/konum_durumu', self._on_konum, 10)
         # Istenen isik modu (mkmini_aux ya da bu panel yayinlar). ESP durumundaki cmd.turn anlik cikistir
         # (otomatik modda duz giderken 0), istenen mod oradan okunamaz.
         self._turn_req: Optional[int] = None
@@ -585,6 +587,19 @@ class WebBridgeNode(Node):
                       "temp": f(msg.temperature), "status": int(msg.power_supply_status),
                       "health": int(msg.power_supply_health)}
         self._batt_ts = time.time()
+
+    def _on_konum(self, msg):
+        try:
+            d = json.loads(msg.data)
+            kotu = bool(d["kotu"])
+        except (ValueError, KeyError, TypeError):
+            return
+        if kotu != self._konum[1]:
+            self.olay(f"GPS konumu güvenilmez, araç bekletiliyor ({d.get('neden', '')})" if kotu else "GPS konumu düzeldi, araç serbest")
+        self._konum = (time.time(), kotu)
+
+    def _konum_kotu(self) -> bool:
+        return self._konum[1] and time.time() - self._konum[0] < 5.0
 
     def _on_veh_estop(self, msg):
         self._veh_estop = bool(msg.data)
@@ -1168,6 +1183,8 @@ class WebBridgeNode(Node):
 
     def _bolge_denetle(self, points, duz):
         """Girilmez bolgeye giden gorev gonderilmez. Duz cizgi planlayiciyi atladigi icin butun yol denetlenir."""
+        if self._konum_kotu():
+            raise RuntimeError("GPS konumu güvenilmez, araç nerede olduğunu bilmiyor. Kumandayla açık alana çıkarın, RTK Fixed olmasını bekleyin.")
         surum, cok = self._bolge
         if surum != bolgeler.surum() and not (surum is None and bolgeler.surum() == '0'):
             raise RuntimeError("Girilmez bölgeler rota haritasına henüz işlenmedi. GPS konumu varken birkaç saniye sonra yeniden deneyin.")

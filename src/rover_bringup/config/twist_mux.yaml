@@ -12,6 +12,10 @@ twist_mux:
         timeout : 0.5
         priority: 12
 
+      konum:                   # localization_filter: GPS konumu guvenilmezse sifir basar -> Nav2 durur (elle surus gecer)
+        topic   : /cmd_vel_konum
+        timeout : 0.5
+        priority: 13
       joystick:
         topic   : /cmd_vel_joy
         timeout : 0.5

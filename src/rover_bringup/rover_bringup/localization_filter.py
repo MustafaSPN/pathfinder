@@ -1,14 +1,17 @@
+import json
 import math
 import statistics
 
 import rclpy
-from geometry_msgs.msg import TwistWithCovarianceStamped
+from geometry_msgs.msg import Twist, TwistWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu, NavSatFix
+from std_msgs.msg import String
 
 from rover_bringup.heading_core import HeadingFusion
+from rover_bringup.konum_koruma import KonumKoruma
 
 MAX_RANGE = 5000.0
 
@@ -50,6 +53,14 @@ class LocalizationFilter(Node):
         self.create_subscription(Imu, '/gps/imu', self.on_antenna, qos_profile_sensor_data)
         self.create_subscription(NavSatFix, '/fix', self.on_fix, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odometry/gps_raw', self.on_position, 10)
+        # GPS sicrama korumasi: kotu iken /cmd_vel_konum sifir basar (twist_mux) -> Nav2 durur, elle surus gecer
+        self.koruma = KonumKoruma()
+        self.red = self.kotu = False
+        self.dur_pub = self.create_publisher(Twist, '/cmd_vel_konum', 10)
+        self.durum_pub = self.create_publisher(String, '/konum_durumu', 10)
+        self.create_subscription(Odometry, '/odometry/global', self.on_tahmin, 10)
+        self.create_timer(0.1, self.on_dur)
+        self.create_timer(1.0, self.durum_yayinla)
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
@@ -146,7 +157,27 @@ class LocalizationFilter(Node):
             self.dropped += 1
             self.get_logger().warn(f'invalid GPS position dropped ({self.dropped})', throttle_duration_sec=10.0)
             return
-        self.position_pub.publish(msg)
+        gecer = self.koruma.on_gps(self.now(), p.x, p.y, math.sqrt(max(msg.pose.covariance[0], msg.pose.covariance[7], 0.0)))
+        if gecer == self.red:
+            self.red = not gecer
+            self.get_logger().warn('GPS konumu kullanilmiyor: ' + self.koruma.neden if self.red else 'GPS konumu yeniden kullaniliyor')
+        if gecer:
+            self.position_pub.publish(msg)
+
+    def on_tahmin(self, msg):
+        p = msg.pose.pose.position
+        self.koruma.on_tahmin(self.now(), p.x, p.y, msg.twist.twist.linear.x)
+
+    def on_dur(self):
+        if self.koruma.kotu != self.kotu:
+            self.kotu = self.koruma.kotu
+            self.get_logger().warn('konum guvenilmez, arac bekletiliyor: ' + self.koruma.neden if self.kotu else 'konum duzeldi, arac serbest')
+            self.durum_yayinla()
+        if self.kotu:
+            self.dur_pub.publish(Twist())
+
+    def durum_yayinla(self):
+        self.durum_pub.publish(String(data=json.dumps({'kotu': self.kotu, 'neden': self.koruma.neden}, ensure_ascii=False)))
 
 
 def main():

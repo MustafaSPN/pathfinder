@@ -583,7 +583,8 @@ private:
 };
 
 /// Yol tikaninca geri gitmeden once bir kez yerinden yeni rota denensin mi? Son denemeden beri arac 0.5 m
-/// ilerlemediyse ya da sure dolmadiysa FAILURE: ayni yerde yine tikandi, geri git.
+/// ilerlemediyse ya da sure dolmadiysa FAILURE: ayni yerde yine tikandi, geri git. 20 s sonra eski tikanma
+/// unutulur (bir dakika sonra ayni yere donen arac bosuna geri gidiyordu).
 class IlkTikanma : public BT::ConditionNode
 {
 public:
@@ -600,7 +601,7 @@ public:
     geometry_msgs::msg::PoseStamped p;
     if (!nav2_util::getCurrentPose(p, *tf_, "odom", "base_link", 0.1)) {return BT::NodeStatus::FAILURE;}
     const double t = node_->now().seconds(), x = p.pose.position.x, y = p.pose.position.y;
-    if (var_ && (t - t_ < sure || std::hypot(x - x_, y - y_) < 0.5)) {return BT::NodeStatus::FAILURE;}
+    if (var_ && (t - t_ < sure || (t - t_ < 20.0 && std::hypot(x - x_, y - y_) < 0.5))) {return BT::NodeStatus::FAILURE;}
     var_ = true; t_ = t; x_ = x; y_ = y;
     RCLCPP_INFO(node_->get_logger(), "tikandi: geri gitmeden yeni rota deneniyor");
     return BT::NodeStatus::SUCCESS;
