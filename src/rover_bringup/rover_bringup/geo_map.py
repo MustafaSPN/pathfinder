@@ -127,7 +127,8 @@ class GeoMap(Node):
         if self.pending is not None:
             if self.get_clock().now().nanoseconds - self.is_t < 10e9:
                 return
-            self.pending = None             # yanit gelmedi, yeniden dene
+            self.get_logger().warn('fromLL yanit vermedi, yeniden deneniyor')
+            self.pending = None
         n = self.noktalar()
         if not n:
             if self.anchor is None:         # harita da bolge de yok (ya da hepsi silindi)
@@ -138,12 +139,17 @@ class GeoMap(Node):
         if not self.fromll.service_is_ready():
             return
         self.is_no += 1
-        self.is_t = self.get_clock().now().nanoseconds
         self.pending = [None] * len(n)
-        for i, (lat, lon) in enumerate(n):
-            req = FromLL.Request()
-            req.ll_point = GeoPoint(latitude=lat, longitude=lon, altitude=0.0)
-            self.fromll.call_async(req).add_done_callback(lambda f, i=i, no=self.is_no: self.on_anchor(f, i, no))
+        self.sorulan = n
+        self.sor(0)
+
+    def sor(self, i):
+        """Noktalar tek tek sorulur: servis kuyrugu 10, topluca sorulunca fazlasi sessizce dusuyor."""
+        self.is_t = self.get_clock().now().nanoseconds
+        lat, lon = self.sorulan[i]
+        req = FromLL.Request()
+        req.ll_point = GeoPoint(latitude=lat, longitude=lon, altitude=0.0)
+        self.fromll.call_async(req).add_done_callback(lambda f, no=self.is_no: self.on_anchor(f, i, no))
 
     def on_anchor(self, future, i, no):
         if no != self.is_no or self.pending is None:
@@ -158,7 +164,8 @@ class GeoMap(Node):
             self.pending = None
             return
         self.pending[i] = (float(q.x), float(q.y))
-        if any(p is None for p in self.pending):
+        if i + 1 < len(self.pending):
+            self.sor(i + 1)
             return
         n, self.pending = self.pending, None
         if self.anchor and len(self.anchor) == len(n) and \
