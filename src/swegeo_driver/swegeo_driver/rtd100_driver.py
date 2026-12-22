@@ -43,12 +43,12 @@ class rtd100_driver(Node):
         self.imu_pub = self.create_publisher(Imu, '/gps/imu', 10)
 
         # --- SERİ PORT ---
-        try:
-            self.ser = serial.Serial(self.port, self.baud, timeout=0.1)
-            self.get_logger().info(f"Swegeo RTD100 Baglandi: {self.port}. Binary Mode: {self.isBinary}")
-        except Exception as e:
-            self.get_logger().error(f"Seri Port Hatasi: {e}")
-            return
+        # USB cikip takilirsa ya da veri kesilirse port kendiliginden yeniden acilir (2026-12-21)
+        self.ser = None
+        self.son_veri = 0.0         # porttan son veri gelen an (monotonic)
+        self.sonraki_deneme = 0.0
+        self.port_hatasi = None     # ayni hata bir kez yazilir
+        self.port_ac()
 
         # --- NTRIP THREAD ---
         if self.get_parameter('ntrip_enable').value:
@@ -59,6 +59,33 @@ class rtd100_driver(Node):
 
         # --- OKUMA DÖNGÜSÜ ---
         self.create_timer(0.01, self.read_serial)
+
+    def port_ac(self):
+        simdi = time.monotonic()
+        if simdi < self.sonraki_deneme:
+            return
+        self.sonraki_deneme = simdi + 1.0
+        try:
+            self.ser = serial.Serial(self.port, self.baud, timeout=0.1, write_timeout=1.0)
+            self.son_veri = time.monotonic()
+            self.buffer = bytearray()
+            self.port_hatasi = None
+            self.get_logger().info(f"Swegeo RTD100 Baglandi: {self.port}. Binary Mode: {self.isBinary}")
+        except Exception as e:
+            self.ser = None
+            if str(e) != self.port_hatasi:
+                self.port_hatasi = str(e)
+                self.get_logger().error(f"Seri Port Hatasi: {e} (her saniye yeniden denenecek)")
+
+    def port_birak(self, neden):
+        self.get_logger().error(f"GPS baglantisi koptu: {neden}. Yeniden baglaniliyor...")
+        ser, self.ser = self.ser, None
+        self.latest_gga = None      # eski konum RTK sunucusuna gonderilmesin
+        self.sonraki_deneme = time.monotonic() + 1.0
+        try:
+            ser.close()
+        except Exception:
+            pass
 
     def run_ntrip(self):
         """ NTRIP İstemcisi - Yöntem 2 (Periyodik GGA Gönderimi) """
@@ -115,24 +142,43 @@ class rtd100_driver(Node):
                             if not data: 
                                 self.get_logger().warn("Sunucudan bos veri, baglanti koptu.")
                                 break
-                            self.ser.write(data)
                         except socket.timeout:
                             # Veri gelmezse timeouta düşer, sorun yok, döngü başa döner ve GGA gönderir
                             continue
                         except Exception as e:
                             self.get_logger().error(f"Soket Okuma Hatasi: {e}")
                             break
+                        # GPS takili degilse duzeltme atlanir, RTK oturumu acik kalir
+                        ser = self.ser
+                        if ser is not None:
+                            try:
+                                ser.write(data)
+                            except Exception:
+                                pass        # kopan portu read_serial yeniden acar
                 else:
                     self.get_logger().error(f"Baglanti Reddedildi: {response}")
 
                 s.close()
+                time.sleep(5)       # ret ya da kopmada sunucuyu istek yagmuruna tutma
             except Exception as e:
                 self.get_logger().error(f"NTRIP Baglanti Hatasi: {e}")
                 self.get_logger().info("5 saniye bekleyip tekrar denenecek...")
                 time.sleep(5)
 
     def read_serial(self):
-        if not self.ser.is_open: return
+        if self.ser is None:
+            self.port_ac()
+            return
+        try:
+            bekleyen = self.ser.in_waiting
+        except Exception as e:
+            self.port_birak(e)
+            return
+        if bekleyen:
+            self.son_veri = time.monotonic()
+        elif time.monotonic() - self.son_veri > 5.0:
+            self.port_birak('5 saniyedir veri gelmiyor')
+            return
         try:
             if not self.isBinary:
                 # --- ORiJiNAL ASCII MODU ---
@@ -253,7 +299,7 @@ class rtd100_driver(Node):
                             pass
 
         except Exception as e:
-            self.get_logger().error(f"Read Serial Error: {e}")
+            self.port_birak(e)
 
     def parse_gga(self, line):
         try:
