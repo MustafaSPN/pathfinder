@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
@@ -280,6 +281,8 @@ class WebBridgeNode(Node):
                                    history=HistoryPolicy.KEEP_LAST)
         self._oak_k = None
         self._stream_subs: Dict[str, Any] = {}
+        self._stream_lock = threading.Lock()
+        self._nabiz = time.monotonic()          # ROS dongusu yasiyor mu (0,2 s'de bir)
         self._stream_viewers: Dict[str, int] = {}
         self._oak_scan_msg = None
         self._oak_scan_ts = 0.0
@@ -369,6 +372,8 @@ class WebBridgeNode(Node):
         self.create_subscription(Twist, '/cmd_vel', lambda m: setattr(self, '_cm_out', (time.time(), m.linear.x)), 10)
 
         self.create_timer(1.0, self._health_cb)
+        self.create_timer(0.2, self._nabiz_cb)
+        self.create_timer(0.2, self._stream_cb)
         self.create_timer(0.5, self._obs_cb)
         # Joystick rampasi yalniz elle surus varken calisir (bosta 20 Hz bos tetikleme olmasin)
         self._joy_timer = self.create_timer(0.05, self._joy_ramp_cb)
@@ -562,13 +567,25 @@ class WebBridgeNode(Node):
         self._obs_built = (-1, 0.0)
 
     def set_stream(self, kind: str, watching: bool):
+        """Yalniz izleyen sayisi: abonelik ROS is parcaciginda acilip kapanir (_stream_cb). Buradan (web) silinince
+        executor'un o an bekledigi abonelik yok oluyor, ROS dongusu olup panel donuyordu (2026-12-22)."""
+        with self._stream_lock:
+            self._stream_viewers[kind] = max(0, self._stream_viewers.get(kind, 0) + (1 if watching else -1))
+
+    def _nabiz_cb(self):
+        self._nabiz = time.monotonic()
+
+    def _stream_cb(self):
+        for kind in list(self._stream_viewers):
+            self._stream_uygula(kind)
+
+    def _stream_uygula(self, kind: str):
         sources = {'rgb': (CompressedImage, '/oak/rgb/image_raw/compressed', self._cam_qos),
                    'depth': (Image, '/oak/stereo/image_raw', self._cam_qos),
                    'road': (CompressedImage, '/road_perception/overlay', 1)}
         if kind not in sources:
             return
-        n = max(0, self._stream_viewers.get(kind, 0) + (1 if watching else -1))
-        self._stream_viewers[kind] = n
+        n = self._stream_viewers.get(kind, 0)
         sub = self._stream_subs.get(kind)
         if n and sub is None:
             msg_type, topic, qos = sources[kind]
@@ -1226,7 +1243,7 @@ class WebBridgeNode(Node):
     def _bolge_denetle(self, points, duz):
         """Girilmez bolgeye giden gorev gonderilmez. Duz cizgi planlayiciyi atladigi icin butun yol denetlenir."""
         if self._konum_kotu():
-            raise RuntimeError("GPS konumu güvenilmez, araç nerede olduğunu bilmiyor. Kumandayla açık alana çıkarın, RTK Fixed olmasını bekleyin.")
+            raise RuntimeError("GPS konumu güvenilmez, araç nerede olduğunu bilmiyor. Kumandayla açık alana çıkarın, GPS hatasının 1 metrenin altına inmesini bekleyin.")
         surum, cok = self._bolge
         if surum != bolgeler.surum() and not (surum is None and bolgeler.surum() == '0'):
             raise RuntimeError("Girilmez bölgeler rota haritasına henüz işlenmedi. GPS konumu varken birkaç saniye sonra yeniden deneyin.")
@@ -1580,14 +1597,39 @@ async def on_startup():
     executor.add_node(ros_node)
 
     def spin():
-        try:
-            executor.spin()
-        except Exception as e:
-            print(f"ros spin ended: {e}")
+        while rclpy.ok():
+            try:
+                executor.spin()
+                return                          # duzgun kapanis
+            except Exception as e:              # tek hata paneli dondurmasin
+                if not rclpy.ok():
+                    return
+                print(f"ros dongusu hatasi, devam ediliyor: {type(e).__name__}: {e}", flush=True)
+                time.sleep(0.05)
 
     ros_thread = threading.Thread(target=spin, name="ros_spin", daemon=True)
     ros_thread.start()
     ros_node._executor = executor
+    asyncio.get_running_loop().create_task(ros_bekcisi())
+
+
+def ros_donuk() -> bool:
+    return ros_node is None or time.monotonic() - ros_node._nabiz > 2.0
+
+
+async def ros_bekcisi():
+    """ROS dongusu 10 s ses vermezse web sureci ayni komutla kendini bastan baslatir (gorev Nav2'de surer)."""
+    if os.environ.pop("PF_STOP", None):               # STOP basiliyken yeniden basladi: STOP surer
+        ros_node.emergency_stop()
+    while True:
+        await asyncio.sleep(0.1)
+        if ros_donuk() and ros_node._stopped:         # sifir hizi normalde ROS zamanlayicisi basar
+            ros_node.cmd_pub.publish(Twist())
+        if time.monotonic() - ros_node._nabiz > 10.0:
+            print("ROS dongusu dondu, web yeniden basliyor", flush=True)
+            if ros_node._stopped:
+                os.environ["PF_STOP"] = "1"
+            os.execvp(sys.orig_argv[0], sys.orig_argv)
 
 
 @app.on_event("shutdown")
@@ -1672,6 +1714,9 @@ async def ws_endpoint(ws: WebSocket):
     obs_sent = -1
     try:
         while True:
+            if ros_donuk():                           # eski veri gonderilmez: sayfa "Bağlantı yok" gosterir
+                await asyncio.sleep(0.5)
+                continue
             t = dict(shared_telemetry())      # istemciler ayni anlik goruntuyu paylasir
             trace = ros_node._trace
             if len(trace) < sent:
