@@ -12,6 +12,8 @@
 //  KapaliAc (2026-12-21): baska yol yoksa kapatilan yeri geri acar.
 //  GeriKac / SinirdanCik (2026-12-21): kaymayi da hesaba katarak planin 18 cm sinirini asmadan geri kac / sinirda
 //            kaldiysa en yakin acik yone cik. Eski BackUp 0.9 m + 0.35 m kayiyor, engele 17 cm kala plan cizilemiyordu.
+//  YakinHedef / YolBirlestir (2026-12-22): yol kapaninca butun rotayi degil, engelin otesinde eski yola donen kisa bir
+//            parcayi yeniden cizdirir. Tam plan 130 m'de 3-4 s suruyor, arac her tikanmada 7-9 s bekliyordu.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -137,6 +139,7 @@ public:
       std::equal(h.begin(), h.end(), son_.end() - static_cast<std::ptrdiff_t>(h.size()));
     ilk_ = false;
     son_ = h;
+    if (!ayni) {config().blackboard->set<bool>("yeni_hedef", true);}   // eldeki yol bu goreve ait degil
     return ayni ? BT::NodeStatus::FAILURE : BT::NodeStatus::SUCCESS;
   }
 
@@ -159,6 +162,7 @@ public:
     Path p;
     double m = 0.05;
     getInput("min_aralik", m);
+    config().blackboard->set<bool>("yeni_hedef", false);          // yalniz basarili plandan sonra calisir
     if (!getInput("path", p) || p.poses.size() < 3) {return BT::NodeStatus::SUCCESS;}
     Path y;
     y.header = p.header;
@@ -327,6 +331,36 @@ static void kapaliYayinla(rclcpp::Publisher<geometry_msgs::msg::PointStamped> & 
   p.publish(m);
 }
 
+static double uzaklik(const geometry_msgs::msg::Pose & a, const geometry_msgs::msg::Pose & b)
+{
+  return std::hypot(a.position.x - b.position.x, a.position.y - b.position.y);
+}
+
+/// Aracin yoldaki yeri. Gidis ve donus ayni yerden gecebilir: butun yolda en yakin noktaya bakmak donus bacagina atliyordu
+/// (204 m atlandi, 2026-12-22). Son bilinen yerin 2 m gerisi ile 8 m ilerisinde, yonu de sayarak arar. Yer agacin ortak
+/// hafizasinda; yeni yolda (damga degisince) bastan baslar. Arac oralarda degilse (kumandayla tasindi) false.
+static bool yoldakiYer(const BT::NodeConfiguration & c, const Path & p, const geometry_msgs::msg::Pose & a, size_t & k)
+{
+  const int64_t st = rclcpp::Time(p.header.stamp).nanoseconds();
+  int64_t eski = -1, yer = 0;
+  if (!c.blackboard->get<int64_t>("yer_damga", eski) || eski != st || !c.blackboard->get<int64_t>("yer", yer)) {yer = 0;}
+  const size_t son = std::min(static_cast<size_t>(yer), p.poses.size() - 1);
+  size_t i = son;
+  for (double u = 0.0; i > 0 && u < 2.0; --i) {u += uzaklik(p.poses[i].pose, p.poses[i - 1].pose);}
+  double en = std::numeric_limits<double>::max(), ileri = 0.0;
+  k = son;
+  for (; i < p.poses.size() && ileri < 8.0; ++i) {
+    if (i > son) {ileri += uzaklik(p.poses[i].pose, p.poses[i - 1].pose);}
+    const double e = yaw(p.poses[i].pose) - yaw(a);
+    const double m = uzaklik(p.poses[i].pose, a) + 0.7 * std::fabs(std::atan2(std::sin(e), std::cos(e)));
+    if (m < en) {en = m; k = i;}
+  }
+  if (uzaklik(p.poses[k].pose, a) > 1.5) {return false;}
+  c.blackboard->set<int64_t>("yer_damga", st);
+  c.blackboard->set<int64_t>("yer", static_cast<int64_t>(k));
+  return true;
+}
+
 class YolAcik : public BT::ConditionNode
 {
 public:
@@ -372,7 +406,10 @@ public:
         return std::hypot(q.x - p.pose.position.x, q.y - p.pose.position.y);
       };
     size_t k = 0;
-    for (size_t i = 1; i < path.poses.size(); ++i) {if (uzak(i) < uzak(k)) {k = i;}}
+    if (!yoldakiYer(config(), path, p.pose, k)) {
+      k = 0;
+      for (size_t i = 1; i < path.poses.size(); ++i) {if (uzak(i) < uzak(k)) {k = i;}}
+    }
     const double ty = tf2::getYaw(tr.transform.rotation), tc = std::cos(ty), ts = std::sin(ty);
     double yol = 0.0;
     for (size_t i = k; i < path.poses.size(); ++i) {
@@ -434,6 +471,164 @@ private:
   std::vector<Ret> ret_;
   rclcpp::Time son_{0, 0, RCL_ROS_TIME};
   double bekle_{0.0};
+};
+
+/// Eldeki yolun uzerinde, engelin otesinde donulecek noktayi secer. Uygun nokta yoksa FAILURE (= tam plan).
+class YakinHedef : public BT::StatefulActionNode
+{
+public:
+  using Hedefler = std::vector<geometry_msgs::msg::PoseStamped>;
+  YakinHedef(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::StatefulActionNode(n, c), node_(c.blackboard->get<rclcpp::Node::SharedPtr>("node")), harita_(node_)
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+  }
+  static BT::PortsList providedPorts()
+  {
+    return {BT::InputPort<Path>("path"), BT::InputPort<Hedefler>("goals"),
+      BT::InputPort<double>("en_az", 6.0, "yol boyunca, m"), BT::InputPort<double>("en_cok", 14.0, "yol boyunca, m"),
+      BT::InputPort<double>("ote", 2.5, "son engelden sonra, m"), BT::InputPort<double>("pay", 0.12, "m"),
+      BT::InputPort<double>("bekle", 0.6, "engel plan haritasina islensin (2 Hz), s"),
+      BT::OutputPort<geometry_msgs::msg::PoseStamped>("yakin")};
+  }
+  BT::NodeStatus onStart() override
+  {
+    bool yeni = true;
+    if (!config().blackboard->get("yeni_hedef", yeni) || yeni) {return BT::NodeStatus::FAILURE;}
+    t_ = node_->now().seconds();
+    return BT::NodeStatus::RUNNING;
+  }
+  BT::NodeStatus onRunning() override
+  {
+    double bekle = 0.6;
+    getInput("bekle", bekle);
+    return node_->now().seconds() - t_ < bekle ? BT::NodeStatus::RUNNING : sec();
+  }
+  void onHalted() override {}
+
+private:
+  BT::NodeStatus sec()
+  {
+    Path path;
+    Hedefler h;
+    if (!getInput("path", path) || path.poses.size() < 3 || !getInput("goals", h) || h.empty()) {return BT::NodeStatus::FAILURE;}
+    geometry_msgs::msg::PoseStamped p;
+    geometry_msgs::msg::TransformStamped tr;
+    if (!harita_.guncel() || !nav2_util::getCurrentPose(p, *tf_, path.header.frame_id, "base_link", 0.1)) {
+      return BT::NodeStatus::FAILURE;
+    }
+    try {
+      tr = tf_->lookupTransform(harita_.cerceve(), path.header.frame_id, tf2::TimePointZero);
+    } catch (const tf2::TransformException &) {
+      return BT::NodeStatus::FAILURE;
+    }
+    double en_az = 6.0, en_cok = 14.0, ote = 2.5, pay = 0.12;
+    getInput("en_az", en_az); getInput("en_cok", en_cok); getInput("ote", ote); getInput("pay", pay);
+    size_t k = 0;
+    if (!yoldakiYer(config(), path, p.pose, k)) {return BT::NodeStatus::FAILURE;}
+    const double ty = tf2::getYaw(tr.transform.rotation), tc = std::cos(ty), ts = std::sin(ty);
+    double yol = 0.0, dolu = -1e9;
+    for (size_t i = k + 1; i + 1 < path.poses.size(); ++i) {
+      const auto & q = path.poses[i].pose, & o = path.poses[i - 1].pose, & s = path.poses[i + 1].pose;
+      yol += uzaklik(q, o);
+      if (yol > en_cok || uzaklik(q, h[0].pose) < 2.0) {return BT::NodeStatus::FAILURE;}   // ara nokta atlanmasin
+      if (harita_.carpar(tc * q.position.x - ts * q.position.y + tr.transform.translation.x,
+        ts * q.position.x + tc * q.position.y + tr.transform.translation.y, yaw(q) + ty, pay)) {dolu = yol;}
+      const auto ileri = [&](const geometry_msgs::msg::Pose & a, const geometry_msgs::msg::Pose & b) {
+          return (b.position.x - a.position.x) * std::cos(yaw(q)) + (b.position.y - a.position.y) * std::sin(yaw(q)) > 0.0;
+        };
+      if (yol < en_az || yol < dolu + ote || !ileri(o, q) || !ileri(q, s)) {continue;}
+      geometry_msgs::msg::PoseStamped y = path.poses[i];
+      y.header.frame_id = path.header.frame_id;
+      y.header.stamp = node_->now();
+      setOutput("yakin", y);
+      config().blackboard->set<int64_t>("yakin_damga", rclcpp::Time(path.header.stamp).nanoseconds());
+      config().blackboard->set<int64_t>("yakin_bas", static_cast<int64_t>(k));
+      config().blackboard->set<int64_t>("yakin_son", static_cast<int64_t>(i));
+      return BT::NodeStatus::SUCCESS;
+    }
+    return BT::NodeStatus::FAILURE;
+  }
+
+  rclcpp::Node::SharedPtr node_;
+  YerelHarita harita_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  double t_{0.0};
+};
+
+/// Kisa parcayi eski yolun kalanina ekler. Parca donus noktasina varmiyorsa ya da cok uzunsa FAILURE (= tam plan).
+class YolBirlestir : public BT::SyncActionNode
+{
+public:
+  YolBirlestir(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::SyncActionNode(n, c), node_(c.blackboard->get<rclcpp::Node::SharedPtr>("node")), harita_(node_)
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+  }
+  static BT::PortsList providedPorts()
+  {
+    return {BT::InputPort<Path>("yakin_yol"), BT::InputPort<geometry_msgs::msg::PoseStamped>("yakin"),
+      BT::InputPort<double>("fazla", 12.0, "eski parcadan en cok bu kadar uzun, m"), BT::BidirectionalPort<Path>("path")};
+  }
+  BT::NodeStatus tick() override
+  {
+    Path a, b;
+    geometry_msgs::msg::PoseStamped y;
+    double fazla = 12.0;
+    getInput("fazla", fazla);
+    if (!getInput("yakin_yol", a) || !getInput("path", b) || !getInput("yakin", y) || a.poses.size() < 2 || b.poses.size() < 2 ||
+      uzaklik(a.poses.back().pose, y.pose) > 0.3) {return BT::NodeStatus::FAILURE;}
+    // Donus yeri YakinHedef'in sectigi sira numarasidir, yeniden aranmaz. Arada yol degistiyse gecersiz.
+    int64_t st = -1, bb = 0, bj = 0;
+    config().blackboard->get<int64_t>("yakin_damga", st);
+    config().blackboard->get<int64_t>("yakin_bas", bb);
+    config().blackboard->get<int64_t>("yakin_son", bj);
+    const size_t bas = static_cast<size_t>(bb), j = static_cast<size_t>(bj);
+    if (st != rclcpp::Time(b.header.stamp).nanoseconds() || bas >= j || j + 1 >= b.poses.size() ||
+      uzaklik(b.poses[j].pose, y.pose) > 0.01) {return BT::NodeStatus::FAILURE;}
+    const double yeni = boy(a, 0, a.poses.size() - 1), eski = boy(b, bas, j);
+    if (yeni > eski + fazla || eski > 20.0) {
+      RCLCPP_INFO(node_->get_logger(), "yakindan dolasma cok uzun (%.0f m), tam plan", yeni);
+      return BT::NodeStatus::FAILURE;
+    }
+    // Engel plan haritasina gec islendiyse parca icinden gecer: takipciye vermeden yerel haritayla denetle (YolAcik payi)
+    if (!harita_.guncel()) {return BT::NodeStatus::FAILURE;}
+    try {
+      const auto tr = tf_->lookupTransform(harita_.cerceve(), a.header.frame_id, tf2::TimePointZero);
+      const double ty = tf2::getYaw(tr.transform.rotation), tc = std::cos(ty), ts = std::sin(ty);
+      for (const auto & q : a.poses) {
+        if (harita_.carpar(tc * q.pose.position.x - ts * q.pose.position.y + tr.transform.translation.x,
+          ts * q.pose.position.x + tc * q.pose.position.y + tr.transform.translation.y, yaw(q.pose) + ty, 0.08))
+        {
+          RCLCPP_INFO(node_->get_logger(), "yakindan dolasma engele degiyor, tam plan");
+          return BT::NodeStatus::FAILURE;
+        }
+      }
+    } catch (const tf2::TransformException &) {
+      return BT::NodeStatus::FAILURE;
+    }
+    // Parca donus noktasini birkac cm gecmis olabilir: geride kalan noktalari atla, yoksa ek yerinde geri vites olusur
+    const auto u = a.poses.back().pose;
+    size_t d = j + 1;
+    while (d + 1 < b.poses.size() && uzaklik(b.poses[d].pose, u) < 1.0 &&
+      (b.poses[d].pose.position.x - u.position.x) * std::cos(yaw(u)) +
+      (b.poses[d].pose.position.y - u.position.y) * std::sin(yaw(u)) < 0.05) {++d;}
+    a.poses.insert(a.poses.end(), b.poses.begin() + static_cast<std::ptrdiff_t>(d), b.poses.end());
+    setOutput("path", a);
+    RCLCPP_INFO(node_->get_logger(), "yakindan dolasiliyor: %.0f m yeni parca (eskisi %.0f m)", yeni, eski);
+    return BT::NodeStatus::SUCCESS;
+  }
+
+private:
+  static double boy(const Path & p, size_t a, size_t b)
+  {
+    double t = 0.0;
+    for (size_t i = a + 1; i <= b; ++i) {t += uzaklik(p.poses[i].pose, p.poses[i - 1].pose);}
+    return t;
+  }
+  rclcpp::Node::SharedPtr node_;
+  YerelHarita harita_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
 };
 
 class KapaliAc : public BT::StatefulActionNode
@@ -711,6 +906,8 @@ BT_REGISTER_NODES(factory)
       return std::make_unique<GuvenliSur>(n, c, true);
     });
   factory.registerNodeType<YolTemizle>("YolTemizle");
+  factory.registerNodeType<YakinHedef>("YakinHedef");
+  factory.registerNodeType<YolBirlestir>("YolBirlestir");
   factory.registerNodeType<YeniHedef>("YeniHedef");
   factory.registerNodeType<YoldaMi>("YoldaMi");
 }
