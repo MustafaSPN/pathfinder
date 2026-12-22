@@ -8,7 +8,8 @@ import math
 import os
 
 DOSYA = os.environ.get('GIRILMEZ_BOLGELER', '~/ros2_ws/maps/girilmez_bolgeler.json')
-PAY = 0.3               # cokgen haritada bu kadar buyutulur (m); planin 0.18 m payi ile govde ~0.5 m uzak kalir
+PAY = 0.1               # cokgen haritada bu kadar buyutulur (m); planin 0.10 m payi ile rota govdeyi ~0.2-0.3 m uzak tutar
+                        # (0.3'tu; kullanici 2026-12-22: bolge kenarina daha yakin gecebilsin)
 EN_COK_BOLGE, EN_COK_NOKTA, EN_BUYUK_M = 40, 200, 390.0
 GOVDE = (-0.17, 0.77, 0.32)     # base_link: arka, on, yan (m)
 DUNYA = 6378137.0

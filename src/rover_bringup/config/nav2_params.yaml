@@ -292,13 +292,13 @@ global_costmap:
       robot_base_frame: base_link
       update_frequency: 2.0      # kamera engelleri planlayiciya cabuk girsin (2026-12-17)
       publish_frequency: 1.0
-      resolution: 0.2            # static_layer zaten geo_map cozunurlugunu (0.2) kullanir
+      resolution: 0.1            # static_layer zaten geo_map cozunurlugunu (0.1) kullanir
       track_unknown_space: false
       trinary_costmap: false
       rolling_window: false
       always_send_full_costmap: true
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
-      footprint_padding: 0.10     # plan engelden en az 10 cm (20 cm hucreyle dar yer ~1.4 m); 0.18de ~1.5 m istiyordu (kullanici, 2026-12-21)
+      footprint_padding: 0.10     # plan engelden en az 10 cm; 10 cm hucreyle 1.1 m aralik geciliyor, 20 cm hucreyle ~1.3 m (2026-12-22)
       # Kayitli saha haritasi (geo_map) + OAK derinlik engelleri (oak_scan) + sisirme (2026-12-17)
       plugins: ["static_layer", "obstacle_layer", "kapali_layer", "inflation_layer"]
 

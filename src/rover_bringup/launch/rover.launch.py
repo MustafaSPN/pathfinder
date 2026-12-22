@@ -111,9 +111,10 @@ def generate_launch_description():
             respawn=True, respawn_delay=2.0,   # web'den yeniden baslatma
             output='screen',
             # MK-mini: Hybrid-A* 0.5 m hucrede kaba yol uretiyordu (hucre merkezine oturma -> 25 cm zigzag).
-            # 0.2 m x 400 m = yine 2000x2000 hucre (bellek/CPU ayni); saha haritasi ~80x150 m.
+            # 0.2 m'de 1.3 m'den dar aralik kapali gorunuyordu, 0.1 m'de 1.1 m geciliyor (2026-12-22).
+            # 0.1 m x 300 m = 3000x3000 hucre: gorev noktalari acilis yerinden en fazla ~150 m uzakta olabilir.
             parameters=[{'map_dir': os.environ.get('SITE_MAP', '~/ros2_ws/maps/active'),
-                         'resolution': 0.2, 'size_m': 400.0}]
+                         'resolution': 0.1, 'size_m': 300.0}]
         ),
         Node(
             package='rover_bringup',
