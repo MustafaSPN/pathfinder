@@ -44,37 +44,60 @@
     <origin xyz="0 0 -0.12" rpy="0 0 0"/>
   </joint>
 
-  <!-- Sensor direkleri (3B baski, 2026-12-17). Olculer kullanicidan, REP-103, hepsi y = 0:
-         Z0 = govde ust yuzeyi = base_link + 0.19 (yerden 0.31, resmi ag ve kilavuz)
-         govde on kenari x = 0.716, arka kenari x = -0.124 (resmi agin govde sinirlari)
-       on GNSS: on kenardan 105 mm iceride, Z0 + 155  -> (0.611, 0, 0.345)
-       arka GNSS: arka kenardan 75 mm iceride, Z0 + 155 -> (-0.049, 0, 0.345); anten arasi 0.660 m
-       kamera (OAK-D Pro, depthai 'oak' cercevesi): on kenardan 71.55 mm iceride, Z0 + 92 -> (0.6445, 0, 0.282)
-         kamera TF'ini depthai surucusu yayinlar (oak.launch.py cam_pos_*), burada link yok. -->
-  <link name="gnss_front_antenna_link"/>
-  <joint name="gnss_front_antenna_joint" type="fixed">
+  <!-- Elektronik kutusu v22 InceKol (3B baski, 2026-12-25): eski orta kutu ile on/arka anten direklerinin yerine
+       ust raya oturur. Olculer Rover_Elektronik_Kutusu_v22_InceKol.sc dosyasindan.
+       kutu_link = tasarimin sifir noktasi: ray ust yuzeyi (Z0 + 15 mm), arac orta cizgisi. Tasarim (x sag, y ileri, z yukari)
+       burada (x ileri, y sol). Kutunun on yuzu bu noktanin 5.5 mm onunde.
+       KUTU KAYARSA YALNIZ kutu_joint x DEGISIR; kamera ve antenler birlikte tasinir.
+         x = 0.7105 - (govde on kenari ile kutunun on yuzu arasi, m). 0.080 m, kullanici olctu (tampon haric, 2026-12-25).
+       z dogrulandi: kamera yuksekligi derinlikten 0.406 m, buradan 0.402 m.
+       kamera (OAK-D Pro): kutu_link + (0.017, 0, 0.077); TF'ini depthai surucusu yayinlar (oak.launch.py cam_pos_*).
+       antenler: kutu_link + (-0.012, +-0.250, 0.248) = anten oturma yuzeyi; aralari 0.500 m. -->
+  <link name="kutu_link">
+    <visual>
+      <origin xyz="-0.0695 0 0.100" rpy="0 0 0"/>
+      <geometry><box size="0.150 0.220 0.200"/></geometry>
+      <material name="black"/>
+    </visual>
+    <visual>
+      <origin xyz="-0.012 0 0.215" rpy="0 0 0"/>
+      <geometry><box size="0.035 0.544 0.066"/></geometry>
+      <material name="black"/>
+    </visual>
+    <collision>
+      <origin xyz="-0.0695 0 0.100" rpy="0 0 0"/>
+      <geometry><box size="0.150 0.220 0.200"/></geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.012 0 0.200" rpy="0 0 0"/>
+      <geometry><box size="0.035 0.544 0.096"/></geometry>
+    </collision>
+  </link>
+  <joint name="kutu_joint" type="fixed">
     <parent link="base_link"/>
-    <child link="gnss_front_antenna_link"/>
-    <origin xyz="0.611 0 0.345" rpy="0 0 0"/>
+    <child link="kutu_link"/>
+    <origin xyz="0.6305 0 0.205" rpy="0 0 0"/>
   </joint>
 
-  <link name="gnss_rear_antenna_link"/>
-  <joint name="gnss_rear_antenna_joint" type="fixed">
-    <parent link="base_link"/>
-    <child link="gnss_rear_antenna_link"/>
-    <origin xyz="-0.049 0 0.345" rpy="0 0 0"/>
-  </joint>
-
-  <!-- gps_link = KONUM anteni (alicinin ANT1 / ana anten girisi): /fix ve /gps/imu bu cercevede.
-       ARKA anten (2026-12-18): kablo yeri duzeltildi, RTK + jiroskop kaydiyla dogrulandi (arka aksa ~0 m).
-       Ana arka -> ikinci on oldugu icin HEADINGA dogrudan aracin burnunu verir. -->
+  <!-- gps_link = KONUM anteni (alicinin ANT1 / ana anten girisi): SOL anten. /fix ve /gps/imu bu cercevede.
+       Ana sol -> ikinci sag: ham yon aracin burnundan 90 derece sagda. Aliciya HEADINGOFFSET -90 kayitli
+       (tools/gnss_ayar_yukle.sh), HEADINGA dogrudan burnu verir; surucude ayrica duzeltme YOK. -->
   <link name="gps_link">
     <visual><geometry><cylinder radius="0.045" length="0.02"/></geometry><material name="black"/></visual>
   </link>
   <joint name="gps_joint" type="fixed">
-    <parent link="base_link"/>
+    <parent link="kutu_link"/>
     <child link="gps_link"/>
-    <origin xyz="-0.049 0 0.345" rpy="0 0 0"/>
+    <origin xyz="-0.012 0.250 0.248" rpy="0 0 0"/>
+  </joint>
+
+  <link name="gnss_right_antenna_link">
+    <visual><geometry><cylinder radius="0.045" length="0.02"/></geometry><material name="black"/></visual>
+  </link>
+  <joint name="gnss_right_antenna_joint" type="fixed">
+    <parent link="kutu_link"/>
+    <child link="gnss_right_antenna_link"/>
+    <origin xyz="-0.012 -0.250 0.248" rpy="0 0 0"/>
   </joint>
 
   <!-- GECICI: IMU su an takili degil (BNO055 cikarildi, ileride OAK-D IMU). Govde ortasi varsayildi. -->

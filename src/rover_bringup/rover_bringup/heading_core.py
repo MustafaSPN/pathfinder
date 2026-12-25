@@ -38,6 +38,7 @@ class HeadingFusion:
         self.wheel = None
         self.x = 0.0
         self.y = 0.0
+        self.lever = (0.0, 0.0)          # konum anteni, base_link'te (ileri, sol) m
         self.origin = None
         self.track = deque()
         self.antenna = deque()
@@ -73,11 +74,15 @@ class HeadingFusion:
             self.origin = (lat, lon)
         e = math.radians(lon - self.origin[1]) * EARTH * math.cos(math.radians(self.origin[0]))
         n = math.radians(lat - self.origin[0]) * EARTH
-        self.track.append((t, e, n, self.x, self.y))
+        # GPS antenin yolunu olcer: anten arka akstan uzaktaysa donuste farkli yone gider, ayni nokta karsilastirilir
+        c, s_ = math.cos(self.base), math.sin(self.base)
+        ax = self.x + self.lever[0] * c - self.lever[1] * s_
+        ay = self.y + self.lever[0] * s_ + self.lever[1] * c
+        self.track.append((t, e, n, ax, ay))
         while self.track and t - self.track[0][0] > self.MAX_WINDOW:
             self.track.popleft()
         for s in reversed(self.track):
-            dx, dy = self.x - s[3], self.y - s[4]
+            dx, dy = ax - s[3], ay - s[4]
             travel = math.hypot(dx, dy)
             if travel < self.MIN_TRAVEL:
                 continue
@@ -88,7 +93,7 @@ class HeadingFusion:
             sigma = max(self.TRAVEL_SIGMA, math.atan2(self.POSITION_NOISE, chord))
             self._travel(wrap(math.atan2(dn, de) - math.atan2(dy, dx)), sigma * sigma)
             self.track.clear()
-            self.track.append((t, e, n, self.x, self.y))
+            self.track.append((t, e, n, ax, ay))
             return
 
     def _start(self, offset, var, source):

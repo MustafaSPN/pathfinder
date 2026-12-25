@@ -9,6 +9,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu, NavSatFix
 from std_msgs.msg import String
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from rover_bringup.heading_core import HeadingFusion
 from rover_bringup.konum_koruma import KonumKoruma
@@ -61,6 +62,20 @@ class LocalizationFilter(Node):
         self.create_subscription(Odometry, '/odometry/global', self.on_tahmin, 10)
         self.create_timer(0.1, self.on_dur)
         self.create_timer(1.0, self.durum_yayinla)
+        self.tf_buf = Buffer()
+        self.tf_lis = TransformListener(self.tf_buf, self)
+        self.lever_timer = self.create_timer(1.0, self.anten_oku)
+
+    def anten_oku(self):
+        # Konum anteninin yeri URDF'ten (gps_link)
+        try:
+            v = self.tf_buf.lookup_transform('base_link', 'gps_link', rclpy.time.Time()).transform.translation
+        except TransformException:
+            return
+        self.fusion.track.clear()
+        self.fusion.lever = (v.x, v.y)
+        self.lever_timer.cancel()
+        self.get_logger().info(f'konum anteni: ileri {v.x:.3f} m, sol {v.y:.3f} m')
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9

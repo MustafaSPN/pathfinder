@@ -1,8 +1,7 @@
 """OAK-D Pro surucusu + oak_scan (engel taramasi).
 
 MK-mini (2026-12-17): base_link = arka aks ortasi, yerden 0.12 m. Kamera on direkte (3B baski):
-  govde on kenarindan 71.55 mm iceride, govde ust yuzeyinden 92 mm yukarida, y = 0, egim yok
-  -> cam_pos = (0.6445, 0, 0.282), cam_pitch = 0. Ayrintilar urdf/rover.urdf.
+  elektronik kutusu v22 (2026-12-25): kutu_link + (0.017, 0, 0.077), egim yok. Kutunun aractaki yeri: urdf/rover.urdf.
 Eski arac (asagidaki olculer artik gecersiz, 2026-12-02):
   rover 0.85 x 0.56 m, kamera onde, yerden ~0.60 m.
   base_link yerden ~0.131 m; lens yerden 58 cm -> cam_pos_z = 0.449. Lens kutu onunden 7 cm disarida (merkezden 0.32 ileride), 0.10 sagda (docs/rover_teknik_cizim.html).
@@ -33,9 +32,9 @@ def generate_launch_description():
     lc = LaunchConfiguration
     args = [
         DeclareLaunchArgument('params_file', default_value=os.path.join(bringup, 'config', 'oak.yaml')),
-        DeclareLaunchArgument('cam_pos_x', default_value='0.6445'),
+        DeclareLaunchArgument('cam_pos_x', default_value='0.017'),
         DeclareLaunchArgument('cam_pos_y', default_value='0.0'),
-        DeclareLaunchArgument('cam_pos_z', default_value='0.282'),
+        DeclareLaunchArgument('cam_pos_z', default_value='0.077'),
         DeclareLaunchArgument('cam_pitch', default_value='0.0'),
         DeclareLaunchArgument('scan', default_value='true'),   # oak_scan engel taramasi (+ algi kaybi durdurmasi)
         DeclareLaunchArgument('road_perception', default_value='true'),
@@ -47,7 +46,7 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(driver),
             launch_arguments={
                 'params_file': lc('params_file'),
-                'parent_frame': 'base_link',
+                'parent_frame': 'kutu_link',
                 'cam_pos_x': lc('cam_pos_x'),
                 'cam_pos_y': lc('cam_pos_y'),
                 'cam_pos_z': lc('cam_pos_z'),

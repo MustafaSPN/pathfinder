@@ -24,6 +24,8 @@ gonder "UNLOGALL COM1"
 gonder "LOG COM1 GPGGA ONTIME 1"
 gonder "LOG COM1 BESTPOSA ONTIME 0.2"
 gonder "LOG COM1 HEADINGA ONTIME 0.2"
+# Ana anten solda, ikinci sagda (2026-12-25): ham yon burundan 90 derece sagda -> alici duzeltir
+gonder "HEADINGOFFSET -90.0 0.0"
 gonder "SAVECONFIG"
 gonder "LOG LOGLISTA ONCE"
 gonder "LOG COMCONFIGA ONCE"
