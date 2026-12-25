@@ -9,13 +9,9 @@ Geri parcalar kisadir; ayni frenle arac 0.25-0.5 m/s'de kaliyordu. Geride daha g
 Ayrica onundeki engelden geri geri uzaklasan arac yavaslatilmaz: carpisma denetcisinin on yavaslama bolgesi
 (PolygonSlow) yalniz geri komutta kapatilir, komut geri degilse ya da kesilirse hemen acilir.
 FootprintApproach hep aciktir.
-
-Dar yer (2026-12-22): ileri giderken yolun ilerisinde govdenin yanina DAR_PAY'dan yakin engel varsa oraya DAR_HIZ ile
-girilir. Kamera yalniz one baktigi icin engel goruntuden cikinca sinir DAR_YOL kadar daha surer.
 """
 import math
 
-import numpy as np
 import rclpy
 from geometry_msgs.msg import Twist
 from nav2_msgs.msg import SpeedLimit
@@ -24,11 +20,6 @@ from rcl_interfaces.srv import SetParameters
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import LaserScan
-
-GOVDE_YAN, BURUN = 0.32, 0.77
-DAR_PAY, DAR_HIZ, DAR_YOL, DAR_BAK = 0.35, 0.6, 1.2, 4.0
 
 
 def ilk_donus(pts):
@@ -60,23 +51,6 @@ def sinir(d, fren, gecikme, en_az):
     return max(en_az, math.sqrt(k * k + 2.0 * fren * d) - k)
 
 
-def dar_yer(pts, engel):
-    """Yol boyunca govdeye DAR_PAY'dan yakin ilk engele, burundan kalan yol (m); yoksa None. engel: Nx2, arac cercevesi."""
-    if len(pts) < 2 or len(engel) < 3:
-        return None
-    P = np.asarray(pts, float)
-    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
-    k = s <= DAR_BAK
-    P, s = P[k], s[k]
-    u = np.hypot(engel[:, None, 0] - P[None, :, 0], engel[:, None, 1] - P[None, :, 1])
-    i = u.argmin(1)
-    # yolun ilk ve son noktasina dusenler yanda degil geride/ileride kalir
-    m = (u[np.arange(len(i)), i] < GOVDE_YAN + DAR_PAY) & (i > 0) & (i < len(P) - 1)
-    if m.sum() < 3:
-        return None
-    return max(0.0, float(np.sort(s[i[m]])[2]) - BURUN)
-
-
 class DonusYavaslat(Node):
     def __init__(self):
         super().__init__('donus_yavaslat')
@@ -88,9 +62,6 @@ class DonusYavaslat(Node):
         self.ust = p('ust_hiz', 1.8).value          # bunun ustunde sinir gerekmez
         self.son, self.son_t = None, self.get_clock().now()
         self.pub = self.create_publisher(SpeedLimit, 'speed_limit', 10)
-        self.engel, self.engel_t = np.zeros((0, 2)), -1e9
-        self.dar_kalan, self.komut_t = 0.0, None                    # dar yer sinirinin surecegi yol (m)
-        self.create_subscription(LaserScan, 'oak/scan', self._tarama, qos_profile_sensor_data)
         self.create_subscription(Path, 'received_global_plan', self._yol, 1)
         self.acik, self.istek, self.istek_t = None, None, 0.0       # PolygonSlow'un bilinen durumu
         self.geri_t = -1e9                                          # son geri komutun zamani
@@ -101,26 +72,7 @@ class DonusYavaslat(Node):
     def _sn(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
-    def _tarama(self, m):
-        r = np.asarray(m.ranges, float)
-        a = m.angle_min + np.arange(len(r)) * m.angle_increment
-        k = np.isfinite(r) & (r > 0.2) & (r < 5.0)
-        self.engel, self.engel_t = np.c_[r[k] * np.cos(a[k]), r[k] * np.sin(a[k])], self._sn()
-
-    def _dar(self, pts):
-        """Dar yer icin hiz siniri; 0 = sinir yok."""
-        d = dar_yer(pts, self.engel) if self._sn() - self.engel_t < 1.0 else None
-        if d is not None:
-            if d < 0.3:
-                self.dar_kalan = DAR_YOL
-            return math.sqrt(DAR_HIZ ** 2 + 2.0 * self.fren * d)
-        return DAR_HIZ if self.dar_kalan > 0.0 else 0.0
-
     def _komut(self, m):
-        t = self._sn()
-        if self.komut_t is not None:
-            self.dar_kalan = max(0.0, self.dar_kalan - abs(m.linear.x) * min(t - self.komut_t, 0.2))
-        self.komut_t = t
         self.geri_t = self._sn() if m.linear.x < -0.02 else -1e9
         self._bolge()
 
@@ -142,12 +94,8 @@ class DonusYavaslat(Node):
     def _yol(self, m):
         pts = [(p.pose.position.x, p.pose.position.y) for p in m.poses]
         d = ilk_donus(pts)
-        geri = geri_mi(pts)
-        ayar = self.geri if geri else (self.fren, self.gecikme, self.en_az)
+        ayar = self.geri if geri_mi(pts) else (self.fren, self.gecikme, self.en_az)
         v = 0.0 if d is None else sinir(d, *ayar)   # 0 = sinir yok
-        dar = 0.0 if geri else self._dar(pts)
-        if dar > 0.0:
-            v = min(v, dar) if v > 0.0 else dar
         if v >= self.ust:
             v = 0.0
         t = self.get_clock().now()

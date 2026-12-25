@@ -35,19 +35,11 @@
                   <!-- rover_bt: yoldan sapinca eski yola donmek yerine oradan yeniden planla (2026-12-19) -->
                   <YoldaMi path="{path}" max_dist="0.5" max_yaw="0.7" min_sure="2.0"/>
                 </ReactiveSequence>
-                <Fallback name="YakinYaDaTam">
-                  <!-- rover_bt 2026-12-22: once engelin otesinde eski yola don (en cok ~1.6 s), olmazsa tam plan -->
-                  <Sequence>
-                    <YakinHedef path="{path}" goals="{goals}" yakin="{yakin}"/>
-                    <ComputePathToPose goal="{yakin}" path="{yakin_yol}" planner_id="Yakin"/>
-                    <YolBirlestir yakin_yol="{yakin_yol}" yakin="{yakin}" path="{path}"/>
-                  </Sequence>
-                  <Sequence>
-                    <!-- rover_bt: ust uste binen noktalari siler; RPP ara noktadaki yon degisimini gorsun (2026-12-19) -->
-                    <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
-                    <YolTemizle path="{path}"/>
-                  </Sequence>
-                </Fallback>
+                <Sequence>
+                  <!-- rover_bt: ust uste binen noktalari siler; RPP ara noktadaki yon degisimini gorsun (2026-12-19) -->
+                  <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+                  <YolTemizle path="{path}"/>
+                </Sequence>
               </Fallback>
             </ReactiveSequence>
             <Sequence>
@@ -66,18 +58,8 @@
                  aciksa geri gitmeden surer. 8 s ya da 0.5 m icinde yine tikanirsa asagidaki geri kacis calisir. -->
             <Sequence name="GeriGitmeden">
               <IlkTikanma sure="8.0"/>
-              <Fallback name="YakinYaDaTam-Tikanma">
-                <!-- rover_bt 2026-12-22: once engelin otesinde eski yola don (en cok ~1.6 s), olmazsa tam plan -->
-                <Sequence>
-                  <YakinHedef path="{path}" goals="{goals}" yakin="{yakin}"/>
-                  <ComputePathToPose goal="{yakin}" path="{yakin_yol}" planner_id="Yakin"/>
-                  <YolBirlestir yakin_yol="{yakin_yol}" yakin="{yakin}" path="{path}"/>
-                </Sequence>
-                <Sequence>
-                  <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
-                  <YolTemizle path="{path}"/>
-                </Sequence>
-              </Fallback>
+              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              <YolTemizle path="{path}"/>
               <YolAcik path="{path}" mesafe="2.0" pay="0.08" kapat="0.0"/>
             </Sequence>
             <Sequence name="ReplanAfterFollowFail">

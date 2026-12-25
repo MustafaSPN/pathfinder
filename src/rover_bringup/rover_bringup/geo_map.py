@@ -90,8 +90,8 @@ class GeoMap(Node):
         self.status_pub.publish(String(data=json.dumps(status)))
 
     def bolge_isle(self, grid, cokgen, half):
-        """Cokgeni PAY kadar (0.1 m hucrede 0.1..0.2 m) buyuterek gecilmez (100) yapar."""
-        r = max(1, int(bolgeler.PAY / self.resolution + 1e-6))
+        """Cokgeni PAY kadar (0.2 m hucrede 0.2..0.4 m) buyuterek gecilmez (100) yapar."""
+        r = max(1, int(bolgeler.PAY / self.resolution))
         hucre = np.floor((np.array(cokgen) + half) / self.resolution).astype(int)
         c0, r0 = hucre.min(axis=0) - r - 1
         c1, r1 = hucre.max(axis=0) + r + 2
