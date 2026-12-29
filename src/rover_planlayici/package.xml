@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rover_planlayici</name>
+  <version>0.1.0</version>
+  <description>Iki SmacPlannerHybrid'in ayni planner_server icinde birbirini bozmadan calismasi</description>
+  <maintainer email="pi@todo.todo">rover</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>nav2_core</depend>
+  <depend>nav2_costmap_2d</depend>
+  <depend>nav2_smac_planner</depend>
+  <depend>nav_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>pluginlib</depend>
+  <depend>nav2_regulated_pure_pursuit_controller</depend>
+  <depend>tf2_geometry_msgs</depend>
+  <depend>ompl</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

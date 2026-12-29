@@ -115,6 +115,14 @@ def generate_launch_description():
             parameters=[{'map_dir': os.environ.get('SITE_MAP', '~/ros2_ws/maps/active'),
                          'resolution': 0.2, 'size_m': 400.0}]
         ),
+        # Kameranin gordugu bos yerler ve duvarlar -> onay bekleyen harita (paneldeki dugme aciksa); surusu etkilemez
+        Node(
+            package='rover_bringup',
+            executable='alan_kayit',
+            name='alan_kayit',
+            respawn=True, respawn_delay=5.0,
+            output='screen',
+        ),
         Node(
             package='rover_bringup',
             executable='set_datum_auto',

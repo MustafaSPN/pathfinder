@@ -47,6 +47,12 @@ class OakScan(Node):
         self.ground_z = p('ground_z', -0.131).value          # zeminin base_link'teki z'si
         self.obst_min_h = p('obstacle_min_height', 0.12).value  # zeminden bu kadar yuksek = engel
         self.obst_max_h = p('obstacle_max_height', 1.2).value
+        # 2026-12-29: parlak gokyuzu, yanindaki diregin mesafesini alip 0.8-1.2 m yukseklikte sahte serit oluyordu.
+        # Alt ucu bundan yuksekteki cisim engel yazilmaz; yonu NaN olur (haritadaki eski iz silinmez). 0 = kapali
+        self.yuksek_h = float(p('yuksek_h', 0.80).value)
+        # Uzaktaki duz yol: bu mesafenin otesinde ust noktasi uzak_alcak_h'yi gecmeyen dilim NaN olur. 0 = kapali
+        self.uzak_m = float(p('uzak_m', 3.5).value)
+        self.uzak_alcak_h = float(p('uzak_alcak_h', 0.25).value)
         self.range_min = p('range_min', 0.2).value
         self.range_max = p('range_max', 6.0).value
         self.step = int(p('pixel_step', 2).value)
@@ -88,6 +94,13 @@ class OakScan(Node):
         self.far_k = int(p('far_confirm_k', 3).value)
         self.far_tol = float(p('far_confirm_tol', 0.25).value)
         self.far_hist = []
+        # Asili engel hafizasi (2026-12-26): duraktaki cam pano yakindan okunmuyor (bosluk ya da yansima), altindan zemin
+        # gorundugu icin yonu 'bos' cikip haritadaki pano siliniyor, rota icinden ciziliyordu. Yere basan cisim gidince
+        # yerinde zemin gorunur; asili cisimde zemin zaten gorunuyordu, kanit sayilmaz. asili_sn boyunca o yon NaN olur.
+        self.asili_sn = float(p('asili_sn', 30.0).value)     # 0 = kapali
+        self.asili_h = float(p('asili_h', 0.30).value)       # en alt noktasi zeminden bundan yuksekse asili
+        self.asili_k = int(p('asili_k', 5).value)            # en az bu kadar kez (0.3 s arayla) gorulmus olmali
+        self.asili = {}                                      # (i, j) 0.2 m odom hucresi -> [sayi, son gorulme]
         # Islenen tarama hizi (Hz). Derinlik 15 fps; 7.5 = her 2. kare (islemci payi, 2026-12-17)
         self.min_period = 0.9 / max(float(p('rate_hz', 20.0).value), 0.1)
         self.nbins = int(p('bins', 720).value)
@@ -183,7 +196,12 @@ class OakScan(Node):
             ghost[idx[close]] = True
             ghost &= low > self.ghost_floor
             ob &= ~(close & ghost[idx])
+        tum, ob = ob, self.sahte_ele(ob, hgt, r, idx)
+        ele = self.bin_ranges(tum, idx, r) if ob is not tum else None
         ranges = self.bin_ranges(ob, idx, r)
+        if ele is not None:                                  # elenen nokta kalandan yakinsa o yon bilinmiyor
+            ghost |= np.isfinite(ele) & (ele < ranges - 0.3)
+            self.elenen = int((np.isfinite(ele) & (ele < ranges - 0.3)).sum())
         if self.conf_n > 0:
             sus = self.suspect(ob, hgt, r, idx)
             if sus.any():
@@ -199,6 +217,8 @@ class OakScan(Node):
         ranges = self.temporal(ranges, msg.header.stamp)
         if self.far_n > 0:
             ranges = self.far_confirm(ranges, self.pose_now())
+        if self.asili_sn > 0:
+            ranges = self.asili_koru(ranges, tum, hgt, r, idx, self.pose_now(), self.saniye())
 
         sc = LaserScan()
         sc.header.stamp = msg.header.stamp
@@ -222,8 +242,23 @@ class OakScan(Node):
             'zemin_yanal_deg': round(math.degrees(math.atan(self.plane[2])), 1),
             'zemin_bulundu': self.plane_ok,
             'sahte_dilim': int(ghost.sum()),
+            'elenen_dilim': getattr(self, 'elenen', 0),
             'supheli_dilim': getattr(self, 'sus_count', 0),
         }
+
+    def sahte_ele(self, ob, hgt, r, idx):
+        """Havada kalan yuksek seridi (gokyuzu) ve uzaktaki alcak bandi (yolun kendisi) engel noktalarindan cikarir."""
+        out = ob
+        if self.yuksek_h > 0:
+            out = out & (hgt <= self.yuksek_h)
+        if self.uzak_m > 0:
+            uz = ob & (r > self.uzak_m)
+            if uz.any():
+                ust = np.full(self.nbins, -np.inf)
+                np.maximum.at(ust, idx[uz], hgt[uz])
+                ust = np.max([np.roll(ust, k) for k in (-1, 0, 1)], axis=0)
+                out = out & ~(uz & (ust[idx] < self.uzak_alcak_h))
+        return out
 
     def bin_ranges(self, ob, idx, r):
         """Dilim basina saglam yakin mesafe (dusuk yuzdelik, mesafeyle olceklenen en az nokta)."""
@@ -336,6 +371,46 @@ class OakScan(Node):
         out = ranges.copy()
         out[b[far][n < self.far_k]] = np.nan
         return out
+
+    def saniye(self):
+        return time.monotonic()
+
+    def asili_koru(self, ranges, ob, hgt, r, idx, pose, t):
+        """Yakin zamanda asili engel gorulen yer simdi bos cikiyorsa: bilinmiyor (NaN), haritadan silinmesin."""
+        if pose is None:
+            return ranges
+        inc = 2 * math.pi / self.nbins
+        m = ob & (np.abs(r - ranges[idx]) < 0.3)             # inf/NaN dilimler kendiliginden elenir
+        low = np.full(self.nbins, np.inf)
+        np.minimum.at(low, idx[m], hgt[m])
+        b = np.flatnonzero(np.isfinite(low) & (low > self.asili_h))
+        yakin = ranges < 2.5                                 # yakindaki engel hic gizlenmez (engel_fren ayni taramayi kullanir)
+        for i, j in set(map(tuple, np.floor(self.to_odom(ranges, b, pose) / 0.2).astype(int).tolist())):
+            h = self.asili.get((i, j))
+            if h is None:
+                self.asili[(i, j)] = [1, t]
+            elif t - h[1] >= 0.3 or h[0] >= self.asili_k:
+                self.asili[(i, j)] = [h[0] + 1, t]
+        self.asili = {k: h for k, h in self.asili.items() if t - h[1] < (self.asili_sn if h[0] >= self.asili_k else 5.0)}
+        K = [k for k, h in self.asili.items() if h[0] >= self.asili_k]
+        if not K:
+            return ranges
+        q = (np.array(K) + 0.5) * 0.2 - np.array(pose[:2])
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        x, y = c * q[:, 0] + s * q[:, 1], -s * q[:, 0] + c * q[:, 1]
+        xmin, xmax, ymin, ymax = self.body
+        for k, u, v in zip(K, x, y):
+            if xmin < u < xmax and ymin < v < ymax:          # arac orada: engel yok
+                del self.asili[k]
+                continue
+            d = math.hypot(u, v)
+            if d > self.range_max:
+                continue
+            g = math.atan(0.14 / d) / inc                    # hucrenin yari kosegeni kac dilim
+            a = (math.atan2(v, u) + math.pi) / inc - 0.5
+            n = np.arange(math.floor(a - g), math.ceil(a + g) + 1) % self.nbins
+            ranges[n[(ranges[n] > d + 0.3) & ~yakin[n]]] = np.nan    # bos ya da arkasinda (yansima)
+        return ranges
 
     def pose_now(self):
         try:

@@ -5,6 +5,7 @@ Yeniden baslatma: tek node -> surec kapatilir, launch 'respawn' ile yeniden acar
 grup / tum sistem / Pi -> tools/rover_yardimci.py (Pi'de, 127.0.0.1:8011).
 """
 import asyncio
+import base64
 import gzip
 import json
 import math
@@ -25,7 +26,9 @@ import yaml
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from rover_bringup import bolgeler
+from std_msgs.msg import String
+
+from rover_bringup import alan_depo, bolgeler
 
 os.environ['TZ'] = '<+03>-3'      # konteyner UTC'de; web saatleri Turkiye saati
 time.tzset()
@@ -103,7 +106,7 @@ NODES = [
     dict(id="aux", title="Araç yardımcısı", effect="Işık ve STOP iletimi kısa süre kesilir.", tur="node", members=["mkmini_aux"]),
     dict(id="mux", title="Komut seçici", effect="Araca giden hız komutu kısa süre kesilir.", tur="node", members=["twist_mux"]),
     dict(id="steer", title="Direksiyon kilidi", effect="Araca giden hız komutu kısa süre kesilir.", tur="node", members=["steer_gate"]),
-    dict(id="geo", title="Kayıtlı yol", effect="Planlayıcı kayıtlı yolu yeniden yükler.", tur="node", members=["geo_map"]),
+    dict(id="geo", title="Harita", effect="Planlayıcı alan haritasını ve girilmez bölgeleri yeniden yükler.", tur="node", members=["geo_map"]),
     dict(id="donus", title="Dönüş yavaşlatıcı", effect="İleri geri geçişte yavaşlama kısa süre çalışmaz.", tur="node", members=["donus_yavaslat"]),
     dict(id="model", title="Araç modeli", effect="Sensör yerleri yeniden yayınlanır.", tur="node", members=["robot_state_publisher"]),
 ]
@@ -397,6 +400,79 @@ def kur(app, node):
             return hata(e)
         n.olay(f'Girilmez bölgeler kaydedildi: {len(yeni)}')
         return {'ok': True, 'surum': bolgeler.surum(), 'bolgeler': yeni}
+
+    # --- Alan haritasi (2026-12-28): kameranin gordugu bos yerler ve duvarlar ---
+    alan_kilit = asyncio.Lock()
+
+    async def _is(f, *a):
+        return await asyncio.get_event_loop().run_in_executor(None, f, *a)
+
+    def _alan_liste():
+        cik = []
+        for ad in alan_depo.bekleyenler():
+            try:
+                with alan_depo.np.load(alan_depo.yol('bekleyen', ad + '.npz'), allow_pickle=False) as z:
+                    cik.append({'ad': ad, 'duvar': int(z['b_duvar']), 'bos_m2': float(z['b_bos_m2'])})
+            except Exception:
+                cik.append({'ad': ad, 'bozuk': True})
+        return cik
+
+    @app.get('/api/alan')
+    async def alan_oku():
+        d = node().alan_durum
+        return {'ok': True, 'kayit': alan_depo.kayit_acik(), 'surum': alan_depo.surum(), 'bekleyen': await _is(_alan_liste),
+                'geri_var': os.path.exists(alan_depo.yol('onceki.npz')), 'durum': d if time.time() - d.get('t', 0) < 5 else None}
+
+    @app.post('/api/alan/kayit')
+    async def alan_ac(b: Dict[str, Any]):
+        try:
+            if not b.get('acik'):
+                node().alan_pub.publish(String(data='bitir'))      # suren surus kaybolmasin
+                await asyncio.sleep(0.5)
+            alan_depo.kayit_ayarla(bool(b.get('acik')))
+        except OSError as e:
+            return hata(e)
+        node().olay('Alan kaydı açıldı' if b.get('acik') else 'Alan kaydı kapatıldı')
+        return {'ok': True}
+
+    @app.get('/api/alan/resim')
+    async def alan_resim(ad: str = ''):
+        def f():
+            h = alan_depo.oku(alan_depo._bekleyen(ad)) if ad else alan_depo.onayli()
+            return alan_depo.resim(h) if h is not None else None
+        try:
+            r = await _is(f)
+        except Exception as e:
+            return hata(f'Alan haritası açılamadı: {e}')
+        if r is None:
+            return hata('Henüz onaylanmış alan haritası yok')
+        return {'ok': True, 'png': 'data:image/png;base64,' + base64.b64encode(r[0]).decode(), 'sinir': r[1]}
+
+    @app.post('/api/alan/{is_}')
+    async def alan_islem(is_: str, b: Dict[str, Any]):
+        n = node()
+        if n.gorev_var() and is_ != 'sil':
+            return hata('Görev sürerken harita değişmez. Görev bitince yeniden deneyin.')
+        async with alan_kilit:
+            try:
+                if is_ == 'ekle':
+                    s = await _is(alan_depo.ekle, b.get('ad'))
+                    if s == 'uyusmuyor':
+                        return hata('Bu sürüşün duvarları haritayla uyuşmuyor, GPS kaymış olabilir. Harita değişmedi.')
+                    n.olay('Sürüş alan haritasına eklendi')
+                    return {'ok': True, 'sonuc': s}
+                if is_ == 'sil':
+                    await _is(alan_depo.sil, b.get('ad'))
+                elif is_ == 'geri_al':
+                    await _is(alan_depo.geri_al)
+                    n.olay('Alan haritasında son değişiklik geri alındı')
+                elif is_ == 'temizle':
+                    return {'ok': True, 'silinen': await _is(alan_depo.temizle, float(b['lat']), float(b['lon']))}
+                else:
+                    return hata('bilinmeyen işlem')
+            except (ValueError, KeyError, TypeError, OSError) as e:
+                return hata(e)
+        return {'ok': True}
 
     @app.post('/api/pause')
     async def duraklat():

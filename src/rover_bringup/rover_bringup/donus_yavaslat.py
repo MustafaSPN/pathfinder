@@ -9,7 +9,12 @@ Geri parcalar kisadir; ayni frenle arac 0.25-0.5 m/s'de kaliyordu. Geride daha g
 Ayrica onundeki engelden geri geri uzaklasan arac yavaslatilmaz: carpisma denetcisinin on yavaslama bolgesi
 (PolygonSlow) yalniz geri komutta kapatilir, komut geri degilse ya da kesilirse hemen acilir.
 FootprintApproach hep aciktir.
+
+Dar gecitte (2026-12-28, /engel_durumu 'dar'): PolygonSlow kapatilir, cunku gecidin iki yanindaki duvarlari 'onde engel'
+sayip hizi bir daha yariya boluyordu (hizi engel_fren zaten 0.4 m/s'ye indirir); yol takibinin bakis mesafesi 2.0 -> 1.3 m
+iner, arac cizgiyi yakindan izler. Durum 1.5 s gelmezse ikisi de normale doner.
 """
+import json
 import math
 
 import rclpy
@@ -20,6 +25,7 @@ from rcl_interfaces.srv import SetParameters
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from std_msgs.msg import String
 
 
 def ilk_donus(pts):
@@ -67,18 +73,57 @@ class DonusYavaslat(Node):
         self.geri_t = -1e9                                          # son geri komutun zamani
         self.par = self.create_client(SetParameters, 'collision_monitor/set_parameters')
         self.create_subscription(Twist, 'cmd_vel_smoothed', self._komut, 1)
+        self.siki_t = -1e9
+        self.yavas = False                                          # engel_fren zaten yavaslatmis
+        self.dar_t = -1e9                                           # son 'dar' bilgisinin zamani
+        self.bakis = (p('bakis', 2.0).value, p('bakis_dar', 1.3).value)
+        self.bak, self.bak_istek, self.bak_t = None, None, 0.0
+        self.kon = self.create_client(SetParameters, 'controller_server/set_parameters')
+        self.create_subscription(String, '/engel_durumu', self._engel, 5)
         self.create_timer(0.1, self._bolge)
+        self.create_timer(0.1, self._bakis)
 
     def _sn(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
+    def _engel(self, m):
+        try:
+            j = json.loads(m.data)
+            if j.get('dar'):
+                self.dar_t = self._sn()
+            # bosluk < 0.6 (2026-12-28): dar virajda 2 m ileriye bakinca viraji iceriden kesip 'carpacagim' diye duruyordu
+            if j.get('dar') or j.get('yakina') is not None or j.get('bosluk', 9.0) < 0.6:   # tek yanda yakin engelde de cizgi siki izlenir
+                self.siki_t = self._sn()                       # PolygonSlow acik kalir: engel onde de olabilir (2026-12-28)
+        except ValueError:
+            pass
+
+    def _bakis(self):
+        t = self._sn()
+        v = self.bakis[1] if t - self.siki_t < 1.5 else self.bakis[0]
+        if self.bak_istek is not None:
+            if self.bak_istek.done():
+                r = self.bak_istek.result()
+                self.bak = self.bak_yeni if r is not None and all(x.successful for x in r.results) else None
+                self.bak_istek = None
+            elif t - self.bak_t > 1.0:
+                self.bak_istek, self.bak = None, None
+        if self.bak_istek is None and self.bak != v and t - self.bak_t > 0.3 and self.kon.service_is_ready():
+            q = SetParameters.Request()
+            q.parameters = [Parameter('FollowPath.min_lookahead_dist', value=v).to_parameter_msg()]
+            self.bak_istek, self.bak_yeni, self.bak_t = self.kon.call_async(q), v, t
+
     def _komut(self, m):
+        # 2026-12-28: engelin yanindan 0.4 ile gecerken PolygonSlow bir daha yariya indiriyordu (0.2 m/s surunme)
+        if m.linear.x > 0.55:
+            self.yavas = False
+        elif 0.05 < m.linear.x <= 0.45:
+            self.yavas = True
         self.geri_t = self._sn() if m.linear.x < -0.02 else -1e9
         self._bolge()
 
     def _bolge(self):
         t = self._sn()
-        ac = t - self.geri_t > 0.4
+        ac = t - self.geri_t > 0.4 and t - self.dar_t > 1.5 and not self.yavas
         if self.istek is not None:
             if self.istek.done():
                 r = self.istek.result()

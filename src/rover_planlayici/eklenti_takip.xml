@@ -1,0 +1,7 @@
+<class_libraries>
+  <library path="rover_takip">
+    <class name="rover_planlayici/DonusluTakip" type="rover_planlayici::DonusluTakip" base_class_type="nav2_core::Controller">
+      <description>RPP; yon degisim noktasina varilinca eski parca silinir, ileri-geri gidip gelmez</description>
+    </class>
+  </library>
+</class_libraries>

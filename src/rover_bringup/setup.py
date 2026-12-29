@@ -43,7 +43,9 @@ setup(
             'mkmini_aux = rover_bringup.mkmini_aux:main',
             'steer_gate = rover_bringup.steer_gate:main',
             'guc_kayit = rover_bringup.guc_kayit:main',
+            'alan_kayit = rover_bringup.alan_kayit:main',
             'donus_yavaslat = rover_bringup.donus_yavaslat:main',
+            'engel_fren = rover_bringup.engel_fren:main',
         ],
     },
 )

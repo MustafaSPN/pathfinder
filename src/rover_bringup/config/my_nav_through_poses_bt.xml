@@ -13,16 +13,16 @@
      BackUp 0.5 m (arkada sensor yok, tampon seridi var). -->
 <root main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+    <RecoveryNode number_of_retries="14" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
-        <RateController hz="2.0">
+        <RateController hz="5.0">  <!-- 2026-12-28: 2 -> 5, engel 0.3 s erken gorulur; onay sayiyla degil sureyle -->
           <RecoveryNode number_of_retries="2" name="ComputePathThroughPoses">
             <!-- 2026-12-18: gecilen nokta her saniye silinir (eskiden yalniz yeniden planlarken: nokta cok
                  geride kaldiysa silinmiyor, plan oraya geri donuyordu).
                  2026-12-19: nokta gecilince yeniden planlanmaz (YeniHedef), eldeki yol sonrakilerden geciyor;
                  bos yolda durup geri gidiyordu. Yeni gorev, engel ya da sapma yine yeniden planlatir. -->
             <ReactiveSequence>
-              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="1.5"/>
+              <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="2.2"/>  <!-- 2026-12-26: 1.5 -> 2.2, yana kayan arac noktayi 2 m yandan gecebilir -->
               <!-- rover_bt: ustunde 5 s engel duran ara nokta atlanir (park eden araba, 2026-12-21) -->
               <KapaliNokta goals="{goals}" pay="0.10" sure="5.0" bekle="false"/>
               <Fallback>
@@ -31,13 +31,22 @@
                     <YeniHedef goals="{goals}"/>
                   </Inverter>
                   <!-- rover_bt: yolun yalniz onundeki 5 m'sine, 8 cm payla bakar; uzaktaki sorun manevrayi bozmaz (2026-12-19) -->
-                  <YolAcik path="{path}" mesafe="5.0" pay="0.08" kapat="10.0"/>
+                  <!-- rover_bt 2026-12-26: yol kapaninca once ana rota yana kaydirilir / kisa beklenir / az geri cekilinir;
+                       butun rota ancak bunlar olmazsa yeniden cizilir (YolAcik) -->
+                  <Fallback>
+                    <YanaKay path="{path}" en_yana="2.0" bekle="1.5" en_geri="2.0"/>
+                    <YolAcik path="{path}" mesafe="5.0" pay="0.08" kapat="0.0"/>  <!-- 2026-12-28: "10 s kapat" kalkti, dar yeri YanaKay cozuyor -->
+                  </Fallback>
                   <!-- rover_bt: yoldan sapinca eski yola donmek yerine oradan yeniden planla (2026-12-19) -->
                   <YoldaMi path="{path}" max_dist="0.5" max_yaw="0.7" min_sure="2.0"/>
                 </ReactiveSequence>
                 <Sequence>
                   <!-- rover_bt: ust uste binen noktalari siler; RPP ara noktadaki yon degisimini gorsun (2026-12-19) -->
-                  <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+                  <SerbestYon goals="{goals}" cikti="{plan_goals}" kazanc="1.0"/>
+                  <Fallback>  <!-- 2026-12-28: ince arama adim sinirina takilirsa kaba (40 cm) arama -->
+                    <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="GridBased"/>
+                    <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Kaba"/>
+                  </Fallback>
                   <YolTemizle path="{path}"/>
                 </Sequence>
               </Fallback>
@@ -58,7 +67,11 @@
                  aciksa geri gitmeden surer. 8 s ya da 0.5 m icinde yine tikanirsa asagidaki geri kacis calisir. -->
             <Sequence name="GeriGitmeden">
               <IlkTikanma sure="8.0"/>
-              <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+              <SerbestYon goals="{goals}" cikti="{plan_goals}" kazanc="1.0"/>
+              <Fallback>  <!-- 2026-12-28: ince arama adim sinirina takilirsa kaba (40 cm) arama -->
+                <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="GridBased"/>
+                <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Kaba"/>
+              </Fallback>
               <YolTemizle path="{path}"/>
               <YolAcik path="{path}" mesafe="2.0" pay="0.08" kapat="0.0"/>
             </Sequence>
@@ -71,7 +84,13 @@
               <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
               <Sequence>
                 <RecoveryNode number_of_retries="2" name="ReplanAfterFollowFail-Plan">
-                  <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased"/>
+                  <Sequence>
+                    <SerbestYon goals="{goals}" cikti="{plan_goals}" kazanc="1.0"/>
+                    <Fallback>  <!-- 2026-12-28: ince arama adim sinirina takilirsa kaba (40 cm) arama -->
+                      <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="GridBased"/>
+                      <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Kaba"/>
+                    </Fallback>
+                  </Sequence>
                   <Sequence>
                     <KapaliAc/>
                     <KapaliNokta goals="{goals}" pay="0.25" sure="3.0" bekle="true"/>
@@ -93,7 +112,7 @@
           </Sequence>
           <!-- Spin yok (Ackermann yerinde donemez, MK-mini 2026-12-16) -->
           <GeriKac mesafe="0.5" hiz="0.8"/>
-          <Wait wait_duration="5"/>
+          <Wait wait_duration="1"/>  <!-- 2026-12-26: 5 -> 1 s; toplam sabir kisalmasin diye deneme 6 -> 14 -->
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>

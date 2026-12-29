@@ -3,5 +3,8 @@
     <class name="rover_bt/KapaliLayer" type="rover_bt::KapaliLayer" base_class_type="nav2_costmap_2d::Layer">
       <description>Ust uste reddedilen dar yeri planlayici icin gecici olarak kapatir</description>
     </class>
+    <class name="rover_bt/BolgePayLayer" type="rover_bt::BolgePayLayer" base_class_type="nav2_costmap_2d::Layer">
+      <description>Arac girilmez bolge payina girdiyse cevresindeki payi gecilebilir yapar, rota oradan cikar</description>
+    </class>
   </library>
 </class_libraries>

@@ -3,6 +3,9 @@
 /oak:
   ros__parameters:
     driver:
+      # Kamera her acilista kendini yeniden kalibre edip EEPROM'a yaziyordu; 2026-12-25 16:30'da kotu kalibrasyon yazdi:
+      # yakin zemin gorunmez oldu, bos asfaltta sahte engel. Fabrikaya donuldu (yedek: kayitlar/kalibrasyon). ACMA.
+      i_pipeline_auto_calibration_mode: "OFF"
       i_enable_ir: true
       r_laser_dot_intensity: 0.6
     pipeline_gen:

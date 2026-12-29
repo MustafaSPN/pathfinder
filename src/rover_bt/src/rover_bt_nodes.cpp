@@ -35,6 +35,9 @@
 #include "tf2/utils.h"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/buffer.h"
+#include "uzaklik.hpp"
+#include "yana_kay.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
 
 using nav_msgs::msg::Path;
 
@@ -185,7 +188,7 @@ public:
     o.callback_group = grup_;
     sub_ = node_->create_subscription<nav2_msgs::msg::Costmap>("local_costmap/costmap_raw",
         rclcpp::QoS(1).transient_local().reliable(),
-        [this](nav2_msgs::msg::Costmap::SharedPtr m) {m_ = m;}, o);
+        [this](nav2_msgs::msg::Costmap::SharedPtr m) {m_ = m; kurulan_ = nullptr;}, o);
   }
   /// Taze harita var mi
   bool guncel()
@@ -194,6 +197,17 @@ public:
     return m_ && (node_->now() - rclcpp::Time(m_->header.stamp)).seconds() <= 2.0;
   }
   const std::string & cerceve() const {return m_->header.frame_id;}
+  /// Govdenin en yakin engele uzakligi, m (degiyorsa 0). Uzaklik haritasi her yeni yerel harita icin bir kez kurulur.
+  double bosluk(double x, double y, double h)
+  {
+    if (kurulan_ != m_.get()) {
+      const auto & m = m_->metadata;
+      u_.kur(static_cast<int>(m.size_x), static_cast<int>(m.size_y), m.resolution, m.origin.position.x, m.origin.position.y,
+        [this](size_t i) {return m_->data[i] == 254;});
+      kurulan_ = m_.get();
+    }
+    return u_.govde(x, y, h);
+  }
   /// Govde + pay dikdortgeninin icinde engel hucresi var mi (yerel harita disi: bilinmiyor = bos)
   bool carpar(double x, double y, double h, double pay) const
   {
@@ -221,6 +235,8 @@ private:
   rclcpp::executors::SingleThreadedExecutor exec_;
   rclcpp::Subscription<nav2_msgs::msg::Costmap>::SharedPtr sub_;
   nav2_msgs::msg::Costmap::SharedPtr m_;
+  const void * kurulan_{nullptr};
+  yana_kay::Uzaklik u_;
 };
 
 /// Girilmez bolgeler (geo_map, /girilmez_bolgeler; map cercevesi, z = bolge sirasi). Plan bunlari haritadan gorur,
@@ -244,7 +260,29 @@ public:
             c_.back().push_back({p.pose.position.x, p.pose.position.y});
           }
         }, o);
+    harita_sub_ = node_->create_subscription<nav_msgs::msg::OccupancyGrid>("/map", rclcpp::QoS(1).transient_local().reliable(),
+        [this](nav_msgs::msg::OccupancyGrid::SharedPtr m) {map_ = m;}, o);
   }
+  /// Govde (5 cm payla) /map'te gecilmez hucreye degiyor mu: alan haritasindaki duvarlar kameranin yakin gecmisinde
+  /// olmayabilir, geri giderken carpilirdi (2026-12-28). Harita yoksa ya da disindaysa: bilinmiyor = bos
+  bool duvarda(double x, double y, double h) const
+  {
+    if (!map_) {return false;}
+    const auto & m = map_->info;
+    const double c = std::cos(h), s = std::sin(h);
+    for (int i = 0; i <= 10; ++i) {
+      const double a = -0.22 + i * 0.104;
+      for (int j = 0; j <= 6; ++j) {
+        const double b = -0.37 + j * 0.74 / 6.0;
+        const double gx = (x + c * a - s * b - m.origin.position.x) / m.resolution;
+        const double gy = (y + s * a + c * b - m.origin.position.y) / m.resolution;
+        if (gx < 0 || gy < 0 || gx >= m.width || gy >= m.height) {continue;}
+        if (map_->data[static_cast<size_t>(gy) * m.width + static_cast<size_t>(gx)] >= 100) {return true;}
+      }
+    }
+    return false;
+  }
+  bool haritaVar() const {return static_cast<bool>(map_);}
   bool var() {exec_.spin_some(); return !c_.empty();}
   /// 15 cm payli govdenin kac ornek noktasi bolge icinde (map cercevesinde poz)
   int say(double x, double y, double h) const
@@ -267,8 +305,12 @@ public:
     for (const auto & k : Cokgen{{-0.17, -0.32}, {0.77, -0.32}, {0.77, 0.32}, {-0.17, 0.32}}) {
       g.push_back({x + c * k.first - s * k.second, y + s * k.first + c * k.second});
     }
-    double en = 1e9;
+    double en = 2.0;                                         // 2 m'den uzagi onemsiz
+    const Nokta o{x + 0.3 * c, y + 0.3 * s};                 // govde ortasi; koseler buna 0.57 m
     for (const auto & k : c_) {
+      double m = 1e9;
+      for (size_t i = 0; i < k.size(); ++i) {m = std::min(m, nokta(o, k[i], k[(i + 1) % k.size()]));}
+      if (!icinde(k, o.first, o.second) && m - 0.6 > std::min(en, 2.0)) {continue;}   // uzak bolge: ayrintiya girme
       if (icinde(k, g[0].first, g[0].second) || icinde(g, k[0].first, k[0].second)) {return 0.0;}
       for (size_t i = 0; i < k.size(); ++i) {
         for (size_t j = 0; j < 4; ++j) {en = std::min(en, parca(k[i], k[(i + 1) % k.size()], g[j], g[(j + 1) % 4]));}
@@ -310,6 +352,8 @@ private:
   rclcpp::executors::SingleThreadedExecutor exec_;
   rclcpp::Subscription<Path>::SharedPtr sub_;
   std::vector<Cokgen> c_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr harita_sub_;
+  nav_msgs::msg::OccupancyGrid::SharedPtr map_;
 };
 
 /// Kapatmanin bitis zamani ve birakma zamani agacin ortak hafizasinda (s)
@@ -365,6 +409,8 @@ public:
       bekle_ = 0.0;
       return BT::NodeStatus::FAILURE;
     }
+    // Denetim 5 Hz: yeni cizilen rota da kapaliysa her 0.2 s'de bir degil, en cok 2 Hz yeniden cizilsin
+    if ((node_->now() - rclcpp::Time(path.header.stamp)).seconds() < 0.5) {return BT::NodeStatus::SUCCESS;}
     double mesafe = 5.0, pay = 0.08;
     getInput("mesafe", mesafe); getInput("pay", pay);
     const auto uzak = [&](size_t i) {
@@ -516,12 +562,15 @@ public:
       RCLCPP_WARN(node_->get_logger(), "%s: map konumu yok, girilmez bolge denetlenemiyor", name().c_str());
       return;
     }
-    const double mx = pm.pose.position.x, my = pm.pose.position.y, mh = bolge_var ? yaw(pm.pose) : 0.0;
+    const bool duvar_var = bolge_.haritaVar() && (bolge_var || nav2_util::getCurrentPose(pm, *tf_, "map", "base_link", 0.1));
+    const double mx = pm.pose.position.x, my = pm.pose.position.y, mh = bolge_var || duvar_var ? yaw(pm.pose) : 0.0;
     const auto bolgede = [&](double s) {return bolge_var ? bolge_.say(mx + s * std::cos(mh), my + s * std::sin(mh), mh) : 0;};
     const auto uzak = [&](double s) {return bolge_var ? bolge_.uzak(mx + s * std::cos(mh), my + s * std::sin(mh), mh) : 1e9;};
     const int simdi = bolgede(0.0);
     const double uz0 = uzak(0.0);
+    const bool duvar_bak = duvar_var && !bolge_.duvarda(mx, my, mh);      // zaten degiyorsa hareketi kilitleme
     const auto bolge_olur = [&](double s) {
+        if (duvar_bak && bolge_.duvarda(mx + s * std::cos(mh), my + s * std::sin(mh), mh)) {return false;}
         const double u = uzak(s);
         return u >= BOLGE_PAY || (u >= uz0 - 0.005 && bolgede(s) <= simdi);
       };
@@ -586,6 +635,60 @@ private:
 /// Yol tikaninca geri gitmeden once bir kez yerinden yeni rota denensin mi? Son denemeden beri arac 0.5 m
 /// ilerlemediyse ya da sure dolmadiysa FAILURE: ayni yerde yine tikandi, geri git. 20 s sonra eski tikanma
 /// unutulur (bir dakika sonra ayni yere donen arac bosuna geri gidiyordu).
+/// Ara noktadan hangi yonle gecilecegi onemsizdir ama planlayici hedefteki yone uymak icin geri manevra yapiyordu
+/// (2026-12-28: gorev ortasinda cizilen 730 rotanin 528'inde geri parca). Gorev basinda secilen yon, arac baska yerden
+/// geliyorsa artik uygun degil. Siradaki noktanin yonu, arac -> nokta -> sonraki nokta ileri yolu en kisa olacak sekilde
+/// secilir. Cikti ayri: {goals} degismez, yoksa YeniHedef her seferinde yeni gorev sanir.
+class SerbestYon : public BT::SyncActionNode
+{
+public:
+  using Hedefler = std::vector<geometry_msgs::msg::PoseStamped>;
+  SerbestYon(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::SyncActionNode(n, c), node_(c.blackboard->get<rclcpp::Node::SharedPtr>("node"))
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+  }
+  static BT::PortsList providedPorts()
+  {
+    return {BT::InputPort<Hedefler>("goals"), BT::OutputPort<Hedefler>("cikti"),
+      BT::InputPort<double>("kazanc", 1.0, "yon ancak yolu bu kadar kisaltirsa degisir, m")};
+  }
+  BT::NodeStatus tick() override
+  {
+    Hedefler h;
+    if (!getInput("goals", h) || h.empty()) {return BT::NodeStatus::FAILURE;}
+    double kazanc = 1.0;
+    getInput("kazanc", kazanc);
+    geometry_msgs::msg::PoseStamped p;
+    if (nav2_util::getCurrentPose(p, *tf_, h[0].header.frame_id, "base_link", 0.1)) {
+      using yana_kay::Poz;
+      const auto poz = [](const geometry_msgs::msg::Pose & q) {return Poz{q.position.x, q.position.y, yaw(q)};};
+      const Poz a = poz(p.pose), g = poz(h[0].pose);
+      const auto boy = [&](double y) {
+          const Poz q{g.x, g.y, y};
+          return yana_kay::ileri_yol(a, q, 2.0) + (h.size() > 1 ? yana_kay::ileri_yol(q, poz(h[1].pose), 2.0) : 0.0);
+        };
+      const double eski = boy(g.h);
+      double iyi = eski, yon = g.h;
+      for (int i = 1; i < 24; ++i) {
+        const double y = g.h + i * M_PI / 12.0, b = boy(y);
+        if (b < iyi - 1e-6) {iyi = b; yon = y;}
+      }
+      if (eski - iyi >= kazanc) {
+        h[0].pose.orientation.x = h[0].pose.orientation.y = 0.0;
+        h[0].pose.orientation.z = std::sin(yon / 2); h[0].pose.orientation.w = std::cos(yon / 2);
+        RCLCPP_INFO(node_->get_logger(), "ara nokta yonu serbest: yol %.1f -> %.1f m", eski, iyi);
+      }
+    }
+    setOutput("cikti", h);
+    return BT::NodeStatus::SUCCESS;
+  }
+
+private:
+  rclcpp::Node::SharedPtr node_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+};
+
 class IlkTikanma : public BT::ConditionNode
 {
 public:
@@ -698,10 +801,121 @@ private:
   double t0_{-1.0}, gorulen_{0.0}, bildirilen_{-100.0}, x_{0.0}, y_{0.0};
 };
 
+/// Engeli ana rotayi bozmadan gecer (2026-12-26, hesap: yana_kay.hpp). Planlayicinin cizdigi rota 'ana' rotadir; yol
+/// kapaninca {path} yana kaydirilmis haliyle degistirilir. SUCCESS: izlemeye devam (beklerken de). FAILURE: cozum yok,
+/// butun rota yeniden cizilsin (3 s ya da yeni rota gelene kadar surer). Durum /engel_durumu'nda, engel_fren dinler.
+class YanaKay : public BT::ConditionNode
+{
+public:
+  YanaKay(const std::string & n, const BT::NodeConfiguration & c)
+  : BT::ConditionNode(n, c), node_(c.blackboard->get<rclcpp::Node::SharedPtr>("node")), harita_(node_), bolge_(node_)
+  {
+    tf_ = c.blackboard->get<std::shared_ptr<tf2_ros::Buffer>>("tf_buffer");
+    pub_ = node_->create_publisher<std_msgs::msg::String>("/engel_durumu", rclcpp::QoS(5).reliable());
+    yana_kay::Ayar a;
+    getInput("en_yana", a.en_yana); getInput("bekle", a.bekle); getInput("en_geri", a.en_geri);
+    k_ = yana_kay::Kaydirici(a);
+  }
+  static BT::PortsList providedPorts()
+  {
+    return {BT::BidirectionalPort<Path>("path"), BT::InputPort<double>("en_yana", 2.0, "en cok yana kayma, m"),
+      BT::InputPort<double>("bekle", 1.5, "gecis yoksa bekleme, s"),
+      BT::InputPort<double>("en_geri", 2.0, "tek geri cekilme, m")};
+  }
+  BT::NodeStatus tick() override
+  {
+    Path path;
+    if (!getInput("path", path) || path.poses.size() < 2) {return BT::NodeStatus::FAILURE;}
+    const double t = node_->now().seconds();
+    const rclcpp::Time st = path.header.stamp;
+    if (st != son_) {                       // planlayicidan yeni rota
+      son_ = st;
+      birak_ = 0.0;
+      yana_kay::Yol y;
+      for (const auto & q : path.poses) {y.push_back({q.pose.position.x, q.pose.position.y, yaw(q.pose)});}
+      k_.ana(y);
+    }
+    if (t < birak_) {return BT::NodeStatus::FAILURE;}
+    geometry_msgs::msg::PoseStamped p;
+    geometry_msgs::msg::TransformStamped tr;
+    if (!harita_.guncel() || !nav2_util::getCurrentPose(p, *tf_, path.header.frame_id, "base_link", 0.1)) {
+      return BT::NodeStatus::FAILURE;       // YolAcik kendi kuraliyla karar verir (veri yoksa rotayi bozmaz)
+    }
+    try {
+      tr = tf_->lookupTransform(harita_.cerceve(), path.header.frame_id, tf2::TimePointZero);
+    } catch (const tf2::TransformException &) {
+      return BT::NodeStatus::FAILURE;
+    }
+    const double ty = tf2::getYaw(tr.transform.rotation), tc = std::cos(ty), ts = std::sin(ty);
+    const auto bosluk = [&](const yana_kay::Poz & q) {
+        return harita_.bosluk(tc * q.x - ts * q.y + tr.transform.translation.x,
+                 ts * q.x + tc * q.y + tr.transform.translation.y, q.h + ty);
+      };
+    const yana_kay::Poz arac{p.pose.position.x, p.pose.position.y, yaw(p.pose)};
+    const bool bolge_var = bolge_.var();
+    const double sinir = bolge_var ? std::min(BOLGE_PAY, bolge_.uzak(arac.x, arac.y, arac.h) - 0.005) : 0.0;
+    const bool duvar_bak = bolge_.haritaVar() && !bolge_.duvarda(arac.x, arac.y, arac.h);
+    const auto yasak = [&](const yana_kay::Poz & q) {
+        return (bolge_var && bolge_.uzak(q.x, q.y, q.h) < sinir) || (duvar_bak && bolge_.duvarda(q.x, q.y, q.h));
+      };
+    // Kayilan yol cizildikten sonra konum duzelince bolgeye yaklasmis olabilir: 35 cm'den yakinsa yol gecersiz
+    const auto yasak_sert = [&](const yana_kay::Poz & q) {
+        return bolge_var && bolge_.uzak(q.x, q.y, q.h) < std::min(0.35, sinir - 0.02);
+      };
+
+    const auto d = k_.adim(t, arac, hiz(config()), bosluk, yasak, yasak_sert);
+    using D = yana_kay::Durum;
+    if (d == D::KAYDI || d == D::GERI_CEKILDI) {
+      Path y;
+      y.header = path.header;
+      y.header.stamp = node_->now();
+      for (const auto & q : k_.yol()) {
+        geometry_msgs::msg::PoseStamped s;
+        s.header = y.header;
+        s.pose.position.x = q.x; s.pose.position.y = q.y;
+        s.pose.orientation.z = std::sin(q.h / 2); s.pose.orientation.w = std::cos(q.h / 2);
+        y.poses.push_back(s);
+      }
+      son_ = y.header.stamp;                // kendi rotamiz: 'ana' sayma
+      setOutput("path", y);
+      RCLCPP_INFO(node_->get_logger(), "engel %.1f m: %s, %.1f m %s", k_.engele(),
+        d == D::KAYDI ? "yana kayiyor" : "geri cekilip kayiyor", std::fabs(k_.yana()), k_.yana() > 0 ? "sola" : "saga");
+    } else if (d == D::BEKLIYOR && onceki_ != D::BEKLIYOR) {
+      RCLCPP_INFO(node_->get_logger(), "engel %.1f m: gecis yok, bekliyor", k_.engele());
+    } else if (d == D::COZUM_YOK) {
+      RCLCPP_INFO(node_->get_logger(), "engel %.1f m: yana gecis yok, butun rota yeniden", k_.engele());
+      birak_ = t + 3.0;
+    }
+    onceki_ = d;
+    std_msgs::msg::String m;
+    m.data = std::string("{\"durum\": \"") + (d == D::BEKLIYOR ? "bekle" : k_.geride() ? "geri" : k_.kayik() ? "yana" : "") +
+      "\", \"mesafe\": " + (k_.engele() < 0.0 ? std::string("null") : std::to_string(k_.engele())) +
+      ", \"dar\": " + (k_.dar() ? "true" : "false") + ", \"bosluk\": " + std::to_string(k_.bosluk()) +
+      ", \"bosluga\": " + std::to_string(k_.bosluga()) +
+      ", \"yakina\": " + (k_.yakina() < 0.0 ? std::string("null") : std::to_string(k_.yakina())) + "}";
+    pub_->publish(m);
+    return d == D::COZUM_YOK ? BT::NodeStatus::FAILURE : BT::NodeStatus::SUCCESS;
+  }
+
+private:
+  static constexpr double BOLGE_PAY = 0.60;   // planlayici 0.5-0.6 m istiyor; 0.45te rota cizilemeyen yere kayiyordu (2026-12-26)
+  rclcpp::Node::SharedPtr node_;
+  YerelHarita harita_;
+  Bolgeler bolge_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
+  yana_kay::Kaydirici k_;
+  yana_kay::Durum onceki_{yana_kay::Durum::DEVAM};
+  rclcpp::Time son_{0, 0, RCL_ROS_TIME};
+  double birak_{0.0};
+};
+
 BT_REGISTER_NODES(factory)
 {
+  factory.registerNodeType<YanaKay>("YanaKay");
   factory.registerNodeType<KapaliNokta>("KapaliNokta");
   factory.registerNodeType<IlkTikanma>("IlkTikanma");
+  factory.registerNodeType<SerbestYon>("SerbestYon");
   factory.registerNodeType<YolAcik>("YolAcik");
   factory.registerNodeType<KapaliAc>("KapaliAc");
   factory.registerBuilder<GuvenliSur>("GeriKac", [](const std::string & n, const BT::NodeConfiguration & c) {

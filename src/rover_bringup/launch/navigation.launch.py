@@ -140,7 +140,8 @@ def generate_launch_description():
                 respawn_delay=2.0,
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings),
+                # 2026-12-28: kurtarma manevralari /cmd_vel'e dogrudan gidiyordu; artik yumusatma ve carpisma denetiminden geciyor
+                remappings=remappings + [('cmd_vel', 'cmd_vel_fren')]),
             Node(
                 package='nav2_bt_navigator',
                 executable='bt_navigator',
@@ -161,7 +162,7 @@ def generate_launch_description():
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
                 remappings=remappings +
-                        [('cmd_vel', 'cmd_vel_nav')]),
+                        [('cmd_vel', 'cmd_vel_fren')]),
             Node(
                 package='nav2_collision_monitor',
                 executable='collision_monitor',
@@ -172,6 +173,14 @@ def generate_launch_description():
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
                 remappings=remappings),
+            # Engele erken ve yumusak yavaslama: cmd_vel_nav -> cmd_vel_fren (2026-12-26). Durursa komut kesilir, arac durur
+            Node(
+                package='rover_bringup',
+                executable='engel_fren',
+                name='engel_fren',
+                output='screen',
+                respawn=True,
+                respawn_delay=1.0),
             # Yon degisiminden once yavaslama (/speed_limit), 2026-12-19
             Node(
                 package='rover_bringup',
@@ -226,7 +235,7 @@ def generate_launch_description():
                 name='velocity_smoother',
                 parameters=[configured_params],
                 remappings=remappings +
-                           [('cmd_vel', 'cmd_vel_nav')]),
+                           [('cmd_vel', 'cmd_vel_fren')]),
             ComposableNode(
                 package='nav2_collision_monitor',
                 plugin='nav2_collision_monitor::CollisionMonitor',

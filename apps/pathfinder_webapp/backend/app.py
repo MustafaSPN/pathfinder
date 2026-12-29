@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from geographic_msgs.msg import GeoPoint
 from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import ComputePathToPose, FollowPath, NavigateThroughPoses
+from nav2_msgs.msg import BehaviorTreeLog
 from nav_msgs.msg import Odometry
 from nav_msgs.msg import Path as NavPath
 from rclpy.action import ActionClient
@@ -36,6 +37,7 @@ from rclpy.qos import qos_profile_sensor_data
 from visualization_msgs.msg import Marker, MarkerArray
 
 import arayuz_ek
+import neden_durdu
 
 try:
     from rover_bringup.site_map import load_site_map
@@ -322,6 +324,7 @@ class WebBridgeNode(Node):
             self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
         self.create_subscription(Odometry, '/odometry/global', self._on_map_odom, 10)
         self.create_subscription(Imu, self.heading_topic, self._on_heading, 10)
+        self._ned = neden_durdu.Izleyici()
         self._heading_ts = 0.0
         self._imu_ts = 0.0
         self.create_subscription(Imu, '/bno055/imu', lambda m: setattr(self, '_imu_ts', time.time()), 10)
@@ -339,8 +342,25 @@ class WebBridgeNode(Node):
         self._guc = (0.0, {})           # guc_kayit: Pi giris voltaji
         self.guc_pub = self.create_publisher(Bool, '/guc_kayit_ac', 10)
         self.create_subscription(String, '/guc_durumu', self._on_guc, 10)
+        self.alan_durum: Dict[str, Any] = {}      # alan_kayit: kameranin gordugu alanin haritasi
+        self.alan_pub = self.create_publisher(String, '/alan/komut', 5)
+        self.create_subscription(String, '/alan/durum', self._on_alan, QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._konum = (0.0, False)      # (zaman, kotu): localization_filter'in GPS sicrama korumasi
         self.create_subscription(String, '/konum_durumu', self._on_konum, 10)
+        self._kopru = (0.0, False)
+        self.create_subscription(String, '/kopru_durumu', self._on_kopru, 5)
+        # Arac gorevde neden duruyor (2026-12-28): yalniz okur; sonuc panele ve kayit icin /neden_durdu'ya gider
+        self._neden = None
+        self.neden_pub = self.create_publisher(String, '/neden_durdu', 5)
+        for konu, ad in (('cmd_vel_nav', 'takip'), ('cmd_vel_fren', 'fren'), ('cmd_vel_smoothed', 'yumusak'), ('cmd_vel', 'komut'),
+                         ('cmd_vel_mux', 'mux'), ('cmd_vel_out', 'cikis')):
+            self.create_subscription(Twist, '/' + konu, lambda m, a=ad: self._ned.ver(a, m.linear.x, time.time()), 1)
+        self.create_subscription(Odometry, '/odom_esp', lambda m: self._ned.ver('hiz', m.twist.twist.linear.x, time.time()), qos_profile_sensor_data)
+        self.create_subscription(BehaviorTreeLog, '/behavior_tree_log', lambda m: self._ned.ver(
+            'agac', [(e.node_name, e.previous_status, e.current_status) for e in m.event_log], time.time()), 10)
+        self.create_subscription(String, '/engel_durumu', lambda m: self._ned_json('engel', m), 5)
+        self.create_timer(0.5, self._neden_bak)
         self._atlanan = set()           # ustu kapali oldugu icin atlanan noktalar (rover_bt KapaliNokta)
         self.create_subscription(String, '/nokta_durumu', self._on_nokta, 10)
         # Istenen isik modu (mkmini_aux ya da bu panel yayinlar). ESP durumundaki cmd.turn anlik cikistir
@@ -459,6 +479,7 @@ class WebBridgeNode(Node):
             self._cam_count[kind] += 1
 
     def _on_oak_scan(self, msg: LaserScan):
+        self._ned.ver('tarama', 1, time.time())
         self._oak_scan_msg = msg
         self._oak_scan_ts = time.time()
         self._cam_count['scan'] += 1
@@ -620,6 +641,33 @@ class WebBridgeNode(Node):
             self.olay(f"GPS konumu güvenilmez, araç bekletiliyor ({d.get('neden', '')})" if kotu else "GPS konumu düzeldi, araç serbest")
         self._konum = (time.time(), kotu)
 
+    def _ned_json(self, ad, msg):
+        try:
+            self._ned.ver(ad, json.loads(msg.data), time.time())
+        except ValueError:
+            pass
+
+    def _neden_bak(self):
+        t = time.time()
+        for ad, ts, v in (('durum', self._veh_ts, self._veh), ('estop', self._veh_estop_ts, self._veh_estop),
+                          ('konum', self._konum[0], {'kotu': self._konum[1]})):
+            if ts:
+                self._ned.s[ad] = (ts, v)
+        n = self._ned.bak(t) if self._current_goal_handle is not None else None
+        if n != self._neden and n is not None:
+            self.olay("Araç durdu: " + n[1])
+        self._neden = n
+        self.neden_pub.publish(String(data=json.dumps({"kod": n[0], "neden": n[1]} if n else {"kod": "", "neden": ""}, ensure_ascii=False)))
+
+    def _on_kopru(self, msg):
+        try:
+            kopuk = bool(json.loads(msg.data)["kopuk"])
+        except (ValueError, KeyError, TypeError):
+            return
+        if kopuk != self._kopru[1]:
+            self.olay("Hız komutları araca ulaşmıyor, bağlantı yeniden kuruluyor" if kopuk else "Araç yeniden komut alıyor")
+        self._kopru = (time.time(), kopuk)
+
     def _on_nokta(self, msg):
         """Davranis agaci: ustunde engel olan ara nokta atlandi / son nokta kapali."""
         try:
@@ -735,6 +783,8 @@ class WebBridgeNode(Node):
             h["undervoltage_seen"] = bool(v & 0x10000)
         except Exception:
             h["throttled"] = None
+        h["neden_durdu"] = self._neden[1] if self._neden else None
+        h["kopru_kopuk"] = self._kopru[1] and time.time() - self._kopru[0] < 4.0
         h["guc"] = self._guc[1] if time.time() - self._guc[0] < 4.0 else None
         try:
             h["load"] = round(os.getloadavg()[0], 2)
@@ -788,6 +838,12 @@ class WebBridgeNode(Node):
         """Gonderilmeyen gorevin nedeni olay listesinde ve gunlukte kalir (ekrandaki uyari kayboluyor)."""
         self.olay(f"Görev gönderilmedi: {neden}")
         self.get_logger().warn(f"gorev gonderilmedi: {neden}")
+
+    def _on_alan(self, m):
+        try:
+            self.alan_durum = {**json.loads(m.data), 't': time.time()}
+        except ValueError:
+            pass
 
     def gorev_var(self) -> bool:
         return self._current_goal_handle is not None or self._pending or self._paused is not None
@@ -1156,7 +1212,7 @@ class WebBridgeNode(Node):
     # Burada her nokta icin dogal yon (gidis dogrultusu) + 7 yon daha denenir; bu ayak + bir sonraki
     # ayak toplam maliyeti en dusuk olan secilir (geri gitme/dolambac cezali). Arac hareket etmez,
     # yalniz plan hesaplanir (gorev gonderilirken birkac saniye).
-    REVERSE_WEIGHT = 2.0   # nav2_params GridBased.reverse_penalty ile ayni
+    REVERSE_WEIGHT = 4.0   # nav2_params GridBased.reverse_penalty ile ayni
 
     YON_ARAMA_S = 8.0      # gorev oncesi varis yonu aramasinin toplam suresi (2026-12-21: uzun ayaklarda 26-42 s suruyordu)
 
@@ -1257,7 +1313,7 @@ class WebBridgeNode(Node):
         en_az = bolgeler.PAY + 0.5          # govde yarisi 0.32 + plan payi 0.18
         if duz:
             if any(bolgeler.uzaklik(a, b, c) < en_az for a, b in zip(points, points[1:]) for c in cok):
-                raise RuntimeError("Düz çizgi girilmez bölgeden geçiyor ya da çok yakınından geçiyor. Kayıtlı yolu izle modunu kullanın.")
+                raise RuntimeError("Düz çizgi girilmez bölgeden geçiyor ya da çok yakınından geçiyor. Akıllı rota seçeneğini kullanın.")
             return
         for i, p in enumerate(points, 1):
             if any(bolgeler.uzaklik(p, p, c) < en_az for c in cok):
@@ -1477,6 +1533,7 @@ class WebBridgeNode(Node):
         if result == "SUCCEEDED":
             self._mission_fb["remaining_points"] = 0
         self._mission_state = "MISSION_" + result
+        self.alan_pub.publish(String(data='bitir'))
         self._current_goal_handle = None
         self._event("mission", {"result": result})
         self.get_logger().info(f"mission result: {result}")
@@ -1541,6 +1598,7 @@ class WebBridgeNode(Node):
         if gh is not self._current_goal_handle:
             return
         self._mission_state = "MISSION_CANCELED"
+        self.alan_pub.publish(String(data='bitir'))
         self._mission_fb["result"] = "CANCELED"
         self._current_path_ll = []
         self._current_goal_handle = None

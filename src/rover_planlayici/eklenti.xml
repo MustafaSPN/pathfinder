@@ -1,0 +1,7 @@
+<class_libraries>
+  <library path="rover_planlayici">
+    <class name="rover_planlayici/AyriHibrit" type="rover_planlayici::AyriHibrit" base_class_type="nav2_core::GlobalPlanner">
+      <description>Ayni surecte birden cok SmacPlannerHybrid: tablolar karismaz, hedefe varmayan rota reddedilir</description>
+    </class>
+  </library>
+</class_libraries>

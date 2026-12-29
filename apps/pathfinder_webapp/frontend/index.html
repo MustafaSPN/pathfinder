@@ -24,6 +24,7 @@
 </header>
 
 <div class="bar bad" id="connBar" hidden><span>Araçla bağlantı yok. STOP bu sayfadan araca ulaşmaz, kumandayı kullanın.</span></div>
+<div class="bar" id="whyBar" role="status" hidden></div>
 <div class="bar bad" id="stopBar" hidden><span>STOP aktif. Araç duruyor, yeni komut almıyor.</span><button id="resumeStop">STOP'u kaldır</button></div>
 <div class="bar warn" id="batBar" hidden><span id="batTxt"></span><button id="batHome">Eve dön</button><button class="plain" id="batHide">Kapat</button></div>
 
@@ -39,7 +40,7 @@
         <div class="seg" id="baseSeg"><button data-v="street" class="on">Sokak</button><button data-v="sat">Uydu</button></div>
         <label class="sw"><input type="checkbox" id="lyObs" checked>Engeller</label>
         <label class="sw"><input type="checkbox" id="lyTrace" checked>Geçtiği iz</label>
-        <label class="sw"><input type="checkbox" id="lySite">Kayıtlı yol</label>
+        <label class="sw"><input type="checkbox" id="lyAlan">Alan haritası</label>
         <p class="key"><i style="background:#ef4444"></i>şu an görülen <i style="background:#f59e0b"></i>daha önce</p>
         <div class="row"><button id="clrObs">Engelleri temizle</button><button id="clrTrace">İzi temizle</button></div>
       </div>
@@ -77,8 +78,16 @@
         <button class="primary big" id="startBtn">Görevi başlat</button>
         <div class="row eq"><button id="undoBtn">Geri al</button><button id="revBtn">Ters çevir</button><button id="wpClr">Temizle</button></div>
         <details><summary>Gelişmiş</summary>
-          <div class="seg" id="modeSeg"><button data-v="PLANNER" class="on">Kayıtlı yolu izle</button><button data-v="STRAIGHT">Düz çizgi</button></div>
+          <div class="seg" id="modeSeg"><button data-v="PLANNER" class="on">Akıllı rota</button><button data-v="STRAIGHT">Düz çizgi</button></div>
           <p class="hint" id="modeHint"></p>
+        </details>
+        <details id="aSec"><summary>Alan haritası <small id="aCount"></small></summary>
+        <label class="sw line"><input type="checkbox" id="alanOn">Sürüşlerde çevreyi kaydet</label>
+        <p class="hint" id="alanTxt">Açıkken kameranın gördüğü boş yerler ve duvarlar her sürüşte kaydedilir. Kapalıyken kayıt yapılmaz.</p>
+        <p class="hint" id="alanBos">Henüz harita yok. Kaydı açın, sürüş bitince burada onaylayın.</p>
+        <div class="list" id="alanList"></div>
+        <div class="row eq"><button id="alanShow">Haritayı göster</button><button id="alanDel">Duvar sil</button><button id="alanUndo">Geri al</button></div>
+        <p class="hint">Mavi boş yer, kırmızı duvar, sarı bir kez görülen engel. Rota kırmızıdan geçmez, sarıdan uzak durur.</p>
         </details>
       </section>
 
@@ -90,7 +99,8 @@
       </section>
 
       <section>
-        <div class="between"><h2>Girilmez bölgeler</h2><button id="zNew">Yeni bölge çiz</button></div>
+        <details id="zSec"><summary><h2 style="display:inline">Girilmez bölgeler</h2> <small id="zCount"></small></summary>
+        <div class="row"><button id="zNew">Yeni bölge çiz</button></div>
         <div class="box" id="zEdit" hidden>
           <input id="zName" maxlength="40" placeholder="Bölge adı" aria-label="Bölge adı">
           <p class="hint">Haritaya dokunarak bölgenin çevresini çizin. Noktaları sürükleyebilir, üstüne dokunup silebilirsiniz.</p>
@@ -101,6 +111,7 @@
         </div>
         <p class="hint" id="zHint">Araç kendi giderken bu bölgelere girmez, kenarından yaklaşık yarım metre uzak durur. Kumandayla ve joystickle sürerken geçerli değildir.</p>
         <div class="list" id="zones"></div>
+        </details>
       </section>
 
       <section>
@@ -205,7 +216,7 @@
 
 <script>
 // Harita kitaplığı internetten gelir. Gelmezse sayfa haritasız açılır: STOP ve diğer sekmeler çalışır.
-(() => { let done = false; const go = () => { if (done) return; done = true; const a = document.createElement("script"); a.src = "/static/app.js?v=20261221163500"; document.body.append(a); };
+(() => { let done = false; const go = () => { if (done) return; done = true; const a = document.createElement("script"); a.src = "/static/app.js?v=20261228163000"; document.body.append(a); };
   const l = document.createElement("script"); l.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; l.onload = l.onerror = go; document.body.append(l); setTimeout(go, 5000); })();
 </script>
 </body>

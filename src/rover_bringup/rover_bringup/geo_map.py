@@ -7,13 +7,14 @@ import numpy as np
 import rclpy
 from geographic_msgs.msg import GeoPoint
 from geometry_msgs.msg import PoseStamped
-from nav_msgs.msg import OccupancyGrid, Path
+from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from robot_localization.srv import FromLL
 from std_msgs.msg import String
 
-from rover_bringup import bolgeler
+from rover_bringup import alan_depo, bolgeler
+from rover_bringup.alan_harita import BOY, HUCRE
 from rover_bringup.site_map import load_site_map
 
 
@@ -48,8 +49,16 @@ class GeoMap(Node):
             self.get_logger().info(f'site map {self.site.name}: {self.site.width}x{self.site.height} px, waiting for GPS anchor')
         else:
             self.get_logger().info('no site map, publishing empty map')
+        # Alan haritasi (2026-12-28): kullanicinin onayladigi, kameranin gordugu bos yerler ve duvarlar. Varsa eski
+        # saha haritasinin yerine gecer; yoksa hicbir sey degismez
+        self.alan, self.alan_surum, self.alan_duvar = None, '0', None
+        self.kayik, self.muaf, self.arac = False, [], None
+        self.alan_oku()
         self.publish_map(None)
         self.timer = self.create_timer(2.0, self.tick)
+        self.create_subscription(String, '/alan/durum', self.alan_durum, latched)
+        self.create_subscription(Odometry, '/odometry/global', self.on_arac, 1)
+        self.create_timer(1.0, self.alan_bak)
         self.bolge_oku()
         self.create_timer(1.0, self.bolge_oku)
 
@@ -71,6 +80,8 @@ class GeoMap(Node):
             c0, c1 = max(col0, 0), min(col0 + w, n)
             if r0 < r1 and c0 < c1:
                 grid[r0:r1, c0:c1] = site[r0 - row0:r1 - row0, c0 - col0:c1 - col0]
+        if self.alan is not None and self.anchor:
+            grid = self.alan_izgara(n)
         for c in self.bolge_map:
             self.bolge_isle(grid, c, half)
         msg = OccupancyGrid()
@@ -121,7 +132,72 @@ class GeoMap(Node):
     def noktalar(self):
         """Cevrilecek enlem/boylamlar: harita sifiri (varsa) + butun bolge noktalari."""
         n = [(self.site.lat0, self.site.lon0)] if self.site is not None else []
-        return n + [(p['lat'], p['lon']) for b in self.bolgeler for p in b['noktalar']]
+        a = [(self.alan.lat0, self.alan.lon0)] if self.alan is not None else []
+        return n + [(p['lat'], p['lon']) for b in self.bolgeler for p in b['noktalar']] + a
+
+    def alan_oku(self):
+        v = alan_depo.surum()
+        if v == self.alan_surum:
+            return False
+        try:
+            self.alan = alan_depo.onayli()
+        except Exception as e:
+            self.get_logger().error(f'alan haritasi okunamadi, eldeki geciyor: {e}', throttle_duration_sec=30.0)
+            return False
+        self.alan_surum, self.muaf, self.alan_duvar = v, [], None
+        if self.alan is not None:
+            w = np.argwhere(self.alan.duvar())
+            self.alan_duvar = ((w - BOY // 2 + 0.5) * HUCRE)[:, ::-1]        # (x, y), alan sifirina gore
+            self.get_logger().info(f'alan haritasi okundu: {len(w)} duvar hucresi')
+        return True
+
+    def alan_izgara(self, n):
+        dx, dy = self.anchor[-1]
+        g = alan_depo.rota_izgarasi(self.alan, self.resolution, n, dx, dy, self.off_road_cost, self.obstacle_cost)
+        if self.kayik:                      # GPS kaymis: kayitli duvarlarin yeri yanlis, kamera tek basina yeter
+            g[g >= self.obstacle_cost] = 0
+        half = n * self.resolution / 2.0
+        for x, y in self.muaf:
+            c, r = int((x + half) / self.resolution), int((y + half) / self.resolution)
+            k = int(round(1.5 / self.resolution))
+            b = g[max(r - k, 0):r + k + 1, max(c - k, 0):c + k + 1]
+            b[b >= self.obstacle_cost] = 0
+        return g
+
+    def alan_durum(self, m):
+        try:
+            k = json.loads(m.data).get('uyum') == 'kayik'
+        except ValueError:
+            return
+        if k != self.kayik:
+            self.kayik = k
+            self.get_logger().info('alan haritasi GPS ile uyusmuyor, kayitli duvarlar cekildi' if k else 'kayitli duvarlar yeniden kullaniliyor')
+            if self.alan is not None and self.anchor:
+                self.publish_map(self.anchor[0] if self.site is not None else None)
+
+    def on_arac(self, m):
+        q = m.pose.pose.orientation
+        self.arac = (m.pose.pose.position.x, m.pose.pose.position.y,
+                     math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)))
+
+    def alan_bak(self):
+        if self.alan_oku():
+            self.pending, self.anchor = None, None
+            self.tick()
+            return
+        # Arac kayitli bir duvarin icinde olamaz: konum ya da harita kaymis. O duvar parcasi kaldirilir, yoksa
+        # planlayici 'baslangic gecilmez yerde' deyip hic rota cizmez
+        if self.alan is None or not self.anchor or self.arac is None or self.kayik or not len(self.alan_duvar):
+            return
+        x, y, h = self.arac
+        if any(math.hypot(x - a, y - b) < 0.5 for a, b in self.muaf):
+            return
+        d = self.alan_duvar + self.anchor[-1] - [x, y]
+        a, b = d[:, 0] * math.cos(h) + d[:, 1] * math.sin(h), -d[:, 0] * math.sin(h) + d[:, 1] * math.cos(h)
+        if ((a > -0.42) & (a < 1.02) & (np.abs(b) < 0.57)).any():
+            self.muaf = self.muaf[-19:] + [(x, y)]
+            self.get_logger().info('arac kayitli duvarin uzerinde gorunuyor, o duvar parcasi kaldirildi')
+            self.publish_map(self.anchor[0] if self.site is not None else None)
 
     def tick(self):
         if self.pending is not None:
@@ -171,7 +247,7 @@ class GeoMap(Node):
         if self.anchor and len(self.anchor) == len(n) and \
                 max(math.dist(a, b) for a, b in zip(self.anchor, n)) < self.reanchor_m:
             return
-        self.anchor = n
+        self.anchor, self.muaf = n, []
         k = 1 if self.site is not None else 0
         self.bolge_map = []
         for b in self.bolgeler:

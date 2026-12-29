@@ -7,12 +7,60 @@
 - stop_to_estop: /cmd_vel_stop (web STOP, 10 Hz sifir hiz) gelirken mkmini/estop=true tutar;
   STOP kalkinca (stop_release_s boyunca mesaj yok) mkmini/estop=false gonderir.
 
+- Kopru bekcisi (2026-12-26): /cmd_vel_out akarken ESP komut almiyorsa (2 s) micro-ROS ajanini yeniden baslatir
+  (tools/rover_yardimci.py uzerinden) ve /kopru_durumu yayinlar (panel uyarisi).
+
 Kumanda her zaman onceliklidir (SWA yukari = kontrol kumandada); bu dugum onu degistirmez.
 """
+import collections
+import json
+import threading
+import urllib.request
+
 import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
-from std_msgs.msg import Bool, UInt8
+from rclpy.qos import qos_profile_sensor_data
+from std_msgs.msg import Bool, String, UInt8
+
+
+class KopruBekcisi:
+    """Komut gonderiliyor ama ESP almiyor mu? bak() 'yeniden' derse ajan yeniden baslatilmali."""
+
+    def __init__(self, sure=2.0, ara=30.0, en_cok=3):
+        self.sure, self.ara, self.en_cok = sure, ara, en_cok
+        self.kom, self.st, self.st_t = collections.deque(), {}, -1e9
+        self.bas, self.son, self.deneme, self.kopuk = None, -1e9, 0, False
+
+    def komut(self, t, v):
+        self.kom.append((t, abs(v)))
+
+    def durum(self, t, j):
+        self.st, self.st_t = j, t
+
+    def bak(self, t):
+        while self.kom and t - self.kom[0][0] > 1.0:
+            self.kom.popleft()
+        if len(self.kom) < 5:                              # komut yok: karar verilemez
+            self.bas = None
+            return None
+        sessiz = t - self.st_t > 1.5                       # ESP'den hic haber yok: daha uzun beklenir (ajan aciliyor olabilir)
+        c = self.st.get('cmd', {})
+        # ESP acildigindan beri hic komut almadiysa 'timeout' 0 kalir: otonomda hiz istenirken uyguladigi hiz hep 0'dir
+        hic = (c.get('timeout') == 0 and self.st.get('mode') == 0 and c.get('v') == 0 and min(v for _, v in self.kom) > 0.3
+               and not any(self.st.get('stop', {}).values()) and self.st.get('fault', {}).get('level', 0) == 0)
+        if not sessiz and c.get('timeout') != 1 and not hic:
+            self.bas = None
+            if self.kopuk:
+                self.kopuk, self.deneme = False, 0
+                return 'duzeldi'
+            return None
+        if self.bas is None:
+            self.bas = t
+        if t - self.bas < (5.0 if sessiz else self.sure) or t - self.son < self.ara or self.deneme >= self.en_cok:
+            return None
+        self.kopuk, self.son, self.deneme, self.bas = True, t, self.deneme + 1, None
+        return 'yeniden'
 
 
 class MkminiAux(Node):
@@ -44,12 +92,44 @@ class MkminiAux(Node):
         self.last_stop = None       # son /cmd_vel_stop zamani
         self.stop_active = False
         self.esp_seen = False
+        self.bekci = KopruBekcisi()
+        self.kopru_pub = self.create_publisher(String, '/kopru_durumu', 5)
+        self.create_subscription(Twist, '/cmd_vel_out', lambda m: self.bekci.komut(self.now(), m.linear.x), 10)
+        self.create_subscription(String, '/mkmini/status', self.on_status, qos_profile_sensor_data)
         self.create_timer(0.2, self.tick)
+        self.create_timer(0.25, self.kopru)
+        self.create_timer(1.0, self.kopru_yay)
         self.get_logger().info(
             f'sinyal={self.signal} park={self.clearance} vites={self.gear} stop_to_estop={self.stop_to_estop}')
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
+
+    def on_status(self, m):
+        try:
+            self.bekci.durum(self.now(), json.loads(m.data))
+        except ValueError:
+            pass
+
+    def kopru(self):
+        s = self.bekci.bak(self.now())
+        if s == 'yeniden':
+            self.get_logger().error(f'KOPRU KOPUK: komut gonderiliyor, ESP almiyor -> ajan yeniden baslatiliyor ({self.bekci.deneme}. deneme)')
+            threading.Thread(target=self.ajan_yenile, daemon=True).start()
+        elif s == 'duzeldi':
+            self.get_logger().info('kopru duzeldi: ESP komut aliyor')
+        if s:
+            self.kopru_yay()
+
+    def kopru_yay(self):
+        self.kopru_pub.publish(String(data=json.dumps({'kopuk': self.bekci.kopuk, 'deneme': self.bekci.deneme})))
+
+    def ajan_yenile(self):
+        try:
+            r = urllib.request.Request('http://127.0.0.1:8011/birim/1_microros', data=b'{}', headers={'X-Rover': '1'}, method='POST')
+            urllib.request.urlopen(r, timeout=6).read()
+        except OSError as e:
+            self.get_logger().error(f'ajan yeniden baslatilamadi: {e}')
 
     def on_signal(self, m):
         self.signal = m.data

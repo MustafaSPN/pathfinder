@@ -53,7 +53,7 @@ const HOME = `<svg class="homei" viewBox="0 0 34 34"><circle cx="17" cy="17" r="
 const icon = (html, s) => L.divIcon({ html, className: "", iconSize: [s, s], iconAnchor: [s / 2, s / 2] });
 const obsR = L.canvas({ padding: 0.3 });
 const ly = {
-  site: null, obs: L.layerGroup().addTo(map), wps: L.layerGroup().addTo(map),
+  obs: L.layerGroup().addTo(map), wps: L.layerGroup().addTo(map),
   trace: L.polyline([], { color: "#0ea5e9", weight: 4, opacity: .75, interactive: false }).addTo(map),
   path: L.polyline([], { color: "#16a34a", weight: 5, opacity: .9, interactive: false }).addTo(map),
   plan: L.polyline([], { color: "#2563eb", weight: 3, dashArray: "7 7", interactive: false }).addTo(map),
@@ -80,20 +80,16 @@ function seg(el, cb) { el.addEventListener("click", (e) => { const b = e.target.
 const setSeg = (el, v) => el.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === String(v)));
 seg($("baseSeg"), (v) => { setSeg($("baseSeg"), v); for (const k in base) k === v ? base[k].addTo(map) : base[k].remove(); });
 const toggle = (id, l) => { $(id).onchange = (e) => { const x = l(); if (x) e.target.checked ? x.addTo(map) : x.remove(); }; };
-toggle("lyObs", () => ly.obs); toggle("lyTrace", () => ly.trace); toggle("lySite", () => ly.site);
+toggle("lyObs", () => ly.obs); toggle("lyTrace", () => ly.trace);
 $("clrObs").onclick = () => run(post("/api/obstacles/clear"), "Haritadaki engeller temizlendi");
 $("clrTrace").onclick = async () => { if (await run(post("/api/clear_trace"), "İz temizlendi")) { S.trace = []; ly.trace.setLatLngs([]); } };
-api("GET", "/api/site_map").then((m) => {
-  if (!m.available) { $("lySite").disabled = true; return; }
-  const k = Math.PI / 180, R = 6378137, ll = (e, n) => [m.lat0 + n / R / k, m.lon0 + e / (R * Math.cos(m.lat0 * k)) / k], x = m.extent;
-  ly.site = L.imageOverlay(m.png || "/api/site_map.png", [ll(x.west, x.south), ll(x.east, x.north)], { opacity: .5, className: "siteimg" });
-}).catch(() => { $("lySite").disabled = true; });
 
 /* ---------- Rota ---------- */
 const canEdit = () => !active() && !S.rev;
 const pushUndo = () => { S.undo.push(JSON.stringify(S.wps)); if (S.undo.length > 40) S.undo.shift(); };
 function change(fn) { if (!canEdit()) return; pushUndo(); fn(); renderPlan(); }
 map.on("click", (e) => {
+  if (S.alanDel) return alanTemizle(e.latlng);
   const p = { lat: e.latlng.lat, lon: e.latlng.lng };
   if (S.pick) { endPick(); return saveHome(p, "Seçtiğiniz nokta ev olarak kaydedilsin mi?"); }
   if (S.tab !== "gorev" || S.rev || noMap) return;
@@ -127,7 +123,7 @@ $("wps").onclick = (e) => { const b = e.target.closest("button"); if (!b) return
 $("undoBtn").onclick = () => { if (S.undo.length) { S.wps = JSON.parse(S.undo.pop()); renderPlan(); } };
 $("revBtn").onclick = () => change(() => S.wps.reverse());
 $("wpClr").onclick = () => change(() => { S.wps = []; });
-const MODE = { PLANNER: "Aracın kayıtlı yolunu tercih eder, engellerin çevresinden dolaşır.", STRAIGHT: "Noktalar arasında düz gider, kayıtlı yolu dikkate almaz." };
+const MODE = { PLANNER: "Engellerin çevresinden dolaşır, alan haritasını kullanır.", STRAIGHT: "Noktalar arasında düz gider, alan haritasındaki duvarlara bakmaz." };
 const setMode = (v) => { S.mode = v; setSeg($("modeSeg"), v); $("modeHint").textContent = MODE[v]; };
 seg($("modeSeg"), setMode); setMode("PLANNER");
 
@@ -175,7 +171,7 @@ async function saveHome(p, text) {
 }
 $("homeHere").onclick = () => hasFix(S.t) && online() ? saveHome({ lat: S.t.lat, lon: S.t.lon, here: true }, "Aracın şu anki yeri ev olarak kaydedilsin mi?") : toast("GPS konumu yok", true);
 function endPick() { S.pick = false; $("map").classList.remove("pick"); $("homePick").textContent = "Haritadan seç"; note(); }
-$("homePick").onclick = () => { if (S.pick) return endPick(); if (S.draw) return toast("Önce bölge çizimini bitirin", true); S.pick = true; $("map").classList.add("pick"); $("homePick").textContent = "Vazgeç"; note(); };
+$("homePick").onclick = () => { if (S.pick) return endPick(); if (S.draw) return toast("Önce bölge çizimini bitirin", true); alanDelMod(false); S.pick = true; $("map").classList.add("pick"); $("homePick").textContent = "Vazgeç"; note(); };
 const goHome = () => S.home ? start([S.home], "Eve dön") : toast("Önce ev konumunu kaydedin", true);
 $("goHome").onclick = goHome; $("batHome").onclick = goHome;
 
@@ -183,7 +179,7 @@ $("goHome").onclick = goHome; $("batHome").onclick = goHome;
 const inZone = (p, n) => { let ic = false; for (let i = 0, j = n.length - 1; i < n.length; j = i++) if ((n[i].lat > p.lat) !== (n[j].lat > p.lat) && p.lon < (n[j].lon - n[i].lon) * (p.lat - n[i].lat) / (n[j].lat - n[i].lat) + n[i].lon) ic = !ic; return ic; };
 const zll = (n) => n.map((p) => [p.lat, p.lon]);
 function setZones(r) {
-  S.zones = r.bolgeler; S.zv = r.surum; ly.zones.clearLayers();
+  S.zones = r.bolgeler; S.zv = r.surum; $("zCount").textContent = S.zones.length ? `(${S.zones.length})` : ""; ly.zones.clearLayers();
   S.zones.forEach((z, i) => { if (!S.draw || S.draw.i !== i) L.polygon(zll(z.noktalar), { color: "#dc2626", weight: 2, fillOpacity: .28, interactive: false }).addTo(ly.zones); });
   $("zones").innerHTML = S.zones.map((z, i) => `<div><span class="t"><b>${esc(z.ad)}</b><small>${z.noktalar.length} nokta</small></span><button data-a="show" data-i="${i}">Göster</button><button data-a="edit" data-i="${i}">Düzenle</button><button data-a="del" data-i="${i}">Sil</button></div>`).join("");
 }
@@ -201,7 +197,7 @@ function drawZone() {
 }
 function editZone(i) {
   if (active()) return toast("Görev sürerken bölge değişmez", true); if (S.rev) return toast("Önce kayıt incelemesini kapatın", true); if (S.pick) endPick();
-  const z = S.zones[i]; S.draw = { i, pts: z ? z.noktalar.map((p) => ({ ...p })) : [] }; $("zName").value = z ? z.ad : ""; setZones({ bolgeler: S.zones, surum: S.zv }); drawZone();
+  alanDelMod(false); $("zSec").open = true; const z = S.zones[i]; S.draw = { i, pts: z ? z.noktalar.map((p) => ({ ...p })) : [] }; $("zName").value = z ? z.ad : ""; setZones({ bolgeler: S.zones, surum: S.zv }); drawZone();
 }
 const showZone = (z) => { setFollow(false); map.fitBounds(L.latLngBounds(zll(z.noktalar)).pad(.5), { maxZoom: 21 }); };
 // Araç gövdesi yandan 0,30 m; nokta gövdenin 10 cm dışına konur
@@ -212,6 +208,11 @@ function addSide(yan) {
 }
 $("zNew").onclick = () => editZone(-1); $("zLeft").onclick = () => addSide(-1); $("zRight").onclick = () => addSide(1);
 $("zUndo").onclick = () => { S.draw.pts.pop(); drawZone(); };
+// Bolge listesi acik/kapali: tarayici hatirlar, ilk acilista kapali
+try { $("zSec").open = localStorage.getItem("zSec") === "1"; } catch (e) { /* depolama kapali */ }
+$("zSec").ontoggle = () => { try { localStorage.setItem("zSec", $("zSec").open ? "1" : "0"); } catch (e) { /* depolama kapali */ } };
+try { $("aSec").open = localStorage.getItem("aSec") === "1"; } catch (e) { /* depolama kapali */ }
+$("aSec").ontoggle = () => { try { localStorage.setItem("aSec", $("aSec").open ? "1" : "0"); } catch (e) { /* depolama kapali */ } if (!$("aSec").open) alanDelMod(false); };
 $("zCancel").onclick = () => { S.draw = null; $("zGps").hidden = true; setZones({ bolgeler: S.zones, surum: S.zv }); drawZone(); };
 $("zSave").onclick = async () => { const z = { ad: $("zName").value.trim() || `Bölge ${(S.draw.i < 0 ? S.zones.length : S.draw.i) + 1}`, noktalar: S.draw.pts }, l = [...S.zones]; if (S.draw.i < 0) l.push(z); else l[S.draw.i] = z; if (await saveZones(l, "Girilmez bölge kaydedildi")) $("zGps").hidden = true; };
 $("zones").onclick = async (e) => {
@@ -219,6 +220,40 @@ $("zones").onclick = async (e) => {
   if (b.dataset.a === "show") return showZone(z); if (b.dataset.a === "edit") { editZone(i); if (S.draw) showZone(z); return; }
   if (await ask({ title: "Bölge silinsin mi?", html: `<p>"${esc(z.ad)}" silinir. Araç bu alana yeniden girebilir.</p>`, ok: "Sil", danger: true })) saveZones(S.zones.filter((_, k) => k !== i), "Bölge silindi");
 };
+
+/* Alan haritası: kameranın gördüğü boş yerler (mavi), duvarlar (kırmızı), bir kez görülen engeller (sarı) */
+const alanAd = (a) => `${a.slice(6, 8)}.${a.slice(4, 6)} ${a.slice(9, 11)}:${a.slice(11, 13)}`;
+let alanLy = null, alanKey = null;
+async function alanGoster(ad, zoom) {
+  const r = await run(api("GET", "/api/alan/resim?ad=" + encodeURIComponent(ad || ""))); alanGizle(); if (!r) return;
+  const [w, s, e, n] = r.sinir, b = [[s, w], [n, e]]; alanLy = L.imageOverlay(r.png, b, { opacity: .9 }).addTo(map); alanKey = ad || "";
+  $("lyAlan").checked = true; if (zoom) { setFollow(false); map.fitBounds(b, { maxZoom: 21 }); } loadAlan();
+}
+function alanGizle() { if (alanLy) alanLy.remove(); alanLy = null; alanKey = null; $("lyAlan").checked = false; }
+$("lyAlan").onchange = (e) => e.target.checked ? alanGoster("") : (alanGizle(), loadAlan());
+$("alanShow").onclick = () => alanKey === "" ? (alanGizle(), loadAlan()) : alanGoster("", true);
+async function loadAlan() {
+  let r; try { r = await api("GET", "/api/alan"); } catch (e) { $("alanTxt").textContent = e.message; return; }
+  $("alanOn").checked = r.kayit; const d = r.durum, var_ = r.surum !== "0";
+  let s = "Açıkken kameranın gördüğü boş yerler ve duvarlar her sürüşte kaydedilir. Kapalıyken kayıt yapılmaz.";
+  if (r.kayit) s = !d ? "Kayıt parçası çalışmıyor." : d.gps_iyi ? (d.tarama ? "Çevre kaydediliyor." : "GPS iyi, araç hareket edince kaydedecek.") : `Şu an kaydedilmiyor: ${d.neden}. Sürüş etkilenmez.`;
+  if (d && d.uyum === "kayik") s += " GPS haritayla uyuşmuyor, kayıtlı duvarlar şimdilik kullanılmıyor.";
+  $("alanTxt").textContent = s; $("aCount").textContent = r.bekleyen.length ? `(${r.bekleyen.length} onay bekliyor)` : ""; $("alanBos").hidden = var_ || r.bekleyen.length > 0;
+  $("alanList").innerHTML = r.bekleyen.map((b) => `<div><span class="t"><b>${alanAd(b.ad)} sürüşü</b><small>${b.bozuk ? "okunamadı" : `${Math.round(b.bos_m2)} m² alan, onay bekliyor`}</small></span>${b.bozuk ? "" : `<button data-a="show" data-n="${b.ad}">${alanKey === b.ad ? "Gizle" : "Göster"}</button><button class="primary" data-a="ekle" data-n="${b.ad}">Ekle</button>`}<button data-a="sil" data-n="${b.ad}">Sil</button></div>`).join("");
+  $("alanShow").disabled = $("alanDel").disabled = !var_; $("alanShow").textContent = alanKey === "" ? "Haritayı gizle" : "Haritayı göster"; $("alanUndo").disabled = !r.geri_var; $("lyAlan").disabled = !var_ && alanKey === null;
+}
+$("alanOn").onchange = async (e) => { await run(post("/api/alan/kayit", { acik: e.target.checked }), e.target.checked ? "Sürüşlerde çevre kaydedilecek" : "Çevre kaydı kapatıldı"); loadAlan(); };
+$("alanList").onclick = async (e) => {
+  const b = e.target.closest("button"); if (!b) return; const ad = b.dataset.n, a = b.dataset.a;
+  if (a === "show") { if (alanKey === ad) { alanGizle(); return loadAlan(); } return alanGoster(ad, true); }
+  if (a === "sil" && !await ask({ title: "Sürüş silinsin mi?", html: `<p>${alanAd(ad)} sürüşünün çevre kaydı silinir, haritaya eklenmez.</p>`, ok: "Sil", danger: true })) return;
+  b.disabled = true; if (await run(post("/api/alan/" + a, { ad }), a === "ekle" ? "Haritaya eklendi, sonraki rotalar bunu kullanır" : "Sürüş silindi")) { if (a === "ekle") return alanGoster("", true); if (alanKey === ad) alanGizle(); } loadAlan();
+};
+$("alanUndo").onclick = async () => { if (await ask({ title: "Son değişiklik geri alınsın mı?", html: "<p>Alan haritası bir önceki hâline döner. Bu işlem bir adım geri gider.</p>", ok: "Geri al" }) && await run(post("/api/alan/geri_al"), "Harita önceki hâline döndü")) { if (alanKey === "") return alanGoster(""); } loadAlan(); };
+function alanDelMod(on) { if (!!S.alanDel === on) return; S.alanDel = on; $("map").classList.toggle("pick", on); $("alanDel").textContent = on ? "Bitti" : "Duvar sil"; note(); }
+$("alanDel").onclick = async () => { if (!S.alanDel && (S.pick || S.draw)) return toast("Önce haritadaki diğer işlemi bitirin", true); if (!S.alanDel && alanKey !== "") await alanGoster("", true); alanDelMod(!S.alanDel); };
+async function alanTemizle(p) { const r = await run(post("/api/alan/temizle", { lat: p.lat, lon: p.lng })); if (!r) return; toast(r.silinen ? "Duvar silindi" : "Orada işaretli duvar yok"); if (r.silinen) alanGoster(""); }
+setInterval(() => { if ((S.tab === "surus" || S.tab === "gorev") && !document.hidden) loadAlan(); }, 3000);
 
 /* Kayıtlı görevler */
 async function loadMissions() {
@@ -409,7 +444,7 @@ $("rsPi").onclick = async () => { if (await ask({ title: "Raspberry Pi yeniden b
 
 /* ---------- Ortak ---------- */
 function tab(n) {
-  if (n !== "surus") joyEnd(); if (S.pick && n !== "gorev") endPick(); S.tab = n;
+  if (n !== "surus") joyEnd(); if (n !== "gorev") alanDelMod(false); if (n === "surus" || n === "gorev") loadAlan(); if (S.pick && n !== "gorev") endPick(); S.tab = n;
   $("tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === n));
   document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === "p-" + n));
   camera(); if (n === "kayit") { loadTopics(); loadRecs(); loadGuc(); drawCharts(); } if (n === "yeniden") loadNodes(); if (S.t) panels(S.t);
@@ -431,7 +466,7 @@ function stateText(t) {
   if (h.source === "JOYSTICK") return ["Elle sürülüyor", "acc"];
   return ["Hazır", "ok"];
 }
-function note() { let s = ""; if (noMap) s = "Harita yüklenemedi, internet bağlantısını kontrol edip sayfayı yenileyin. Diğer sekmeler çalışır."; else if (S.pick) s = "Ev olacak yere dokunun."; else if (S.draw && S.tab === "gorev") s = "Girilmez bölgenin çevresine dokunun."; else if (!S.rev && S.t && !hasFix(S.t)) s = map.hasLayer(rover) ? "GPS yok. Soluk simge aracın son bilinen yeri." : "GPS yok. Aracın yeri bilinmiyor."; $("mapNote").hidden = !s; $("mapNote").textContent = s; }
+function note() { let s = ""; if (noMap) s = "Harita yüklenemedi, internet bağlantısını kontrol edip sayfayı yenileyin. Diğer sekmeler çalışır."; else if (S.alanDel) s = "Silinecek duvarın üstüne dokunun."; else if (S.pick) s = "Ev olacak yere dokunun."; else if (S.draw && S.tab === "gorev") s = "Girilmez bölgenin çevresine dokunun."; else if (!S.rev && S.t && !hasFix(S.t)) s = map.hasLayer(rover) ? "GPS yok. Soluk simge aracın son bilinen yeri." : "GPS yok. Aracın yeri bilinmiyor."; $("mapNote").hidden = !s; $("mapNote").textContent = s; }
 const LAMP = (v) => String(v.turn_req ?? v.turn_out);
 let wasActive = false, wasDone = -1;
 function panels(t) {
@@ -462,8 +497,9 @@ function onTel(t) {
   fact("fBat", b.soc != null ? `%${Math.round(b.soc)}` : "-", b.soc <= S.batLim ? "bad" : "");
   fact("fGps", fix ? `${GPS[gs.str] || gs.str}${gs.hacc_m != null ? `, ${gs.hacc_m < 1 ? Math.round(gs.hacc_m * 100) + " cm" : fmt(gs.hacc_m, 1) + " m"}` : ""}` : "Yok", !fix ? "bad" : /RTK FIX/i.test(gs.str) ? "" : "warn");
   fact("fSpd", `${fmt(v.v ?? t.vx, 1)} m/s`);
-  const al = []; if (h.undervoltage_now) al.push("Pi düşük voltaj"); if (h.temp_c > 75) al.push("Pi çok sıcak"); if (v.fault_level) al.push(`Araç arızası ${v.fault_level}`); if (!(t.readiness || {}).obstacle_scan) al.push("Engel taraması yok"); if (h.disk_free_gb < 5) al.push("Disk dolmak üzere");
+  const al = []; if (h.kopru_kopuk) al.push("Araca komut gitmiyor"); if (h.undervoltage_now) al.push("Pi düşük voltaj"); if (h.temp_c > 75) al.push("Pi çok sıcak"); if (v.fault_level) al.push(`Araç arızası ${v.fault_level}`); if (!(t.readiness || {}).obstacle_scan) al.push("Engel taraması yok"); if (h.disk_free_gb < 5) al.push("Disk dolmak üzere");
   $("alertBtn").hidden = !al.length; $("alertBtn").textContent = al.length > 1 ? `${al.length} uyarı` : al[0] || "";
+  $("whyBar").hidden = !h.neden_durdu || !!t.stopped; $("whyBar").textContent = h.neden_durdu ? `Araç bekliyor: ${h.neden_durdu}` : "";
   $("stopBar").hidden = !t.stopped; $("stopBtn").classList.toggle("on", !!t.stopped); battery(t);
   const gu = h.guc; $("gucLive").textContent = gu ? `${gu.kayit ? `Kaydediliyor, ${fTime(gu.sure)}. ` : ""}Pi girişi ${fmt(gu.pi_ort, 2)} V, en düşük ${fmt(gu.pi_min, 2)} V` : "Pi giriş voltajı okunmuyor."; $("gucBtn").textContent = gu && gu.kayit ? "Voltaj kaydını durdur" : "Voltaj kaydını başlat"; $("gucBtn").classList.toggle("danger", !!(gu && gu.kayit));
   const rec = t.recording || {}; $("recPill").hidden = !rec.active; $("recBtn").textContent = rec.active ? "Kaydı durdur" : "Kaydı başlat"; $("recBtn").classList.toggle("primary", !rec.active); $("recBtn").classList.toggle("danger", !!rec.active); $("markBtn").hidden = !rec.active; $("recSetup").hidden = !!rec.active; $("topicSec").hidden = !!rec.active; $("recLive").hidden = !rec.active; $("recTitle").textContent = rec.active ? "Kaydediliyor" : "Yeni kayıt";

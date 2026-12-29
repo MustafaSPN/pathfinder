@@ -97,7 +97,7 @@ tmux send-keys "docker exec -it $CONTAINER bash" C-m
 sleep $DELAY
 # Once kaynak dosyasi, sonra bizim ozel ayarlarimiz
 tmux send-keys "cd ~/microros_ws/ && source install/setup.bash && $ROS_ENV_VARS" C-m
-calistir "ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyACM0 --baudrate 115200"
+calistir "bash ~/ros2_ws/tools/kopru_baslat.sh"
 
 
 # ---------------------------------------------------------

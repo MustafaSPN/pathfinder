@@ -102,7 +102,8 @@ controller_server:
     min_x_velocity_threshold: 0.005
     min_y_velocity_threshold: 0.005
     min_theta_velocity_threshold: 0.005
-    failure_tolerance: 1.0       # 5'te engel onunde 5 s bos bekliyordu; 1 s sonra geri gidip yeniden planlar (2026-12-18)
+    failure_tolerance: 2.0       # 2026-12-26: 1.0 -> 2.0, YanaKay 1.5 s beklerken yol birakilmasin. Eski not:
+    # 1.0       # 5'te engel onunde 5 s bos bekliyordu; 1 s sonra geri gidip yeniden planlar (2026-12-18)
 
     progress_checker_plugin: "progress_checker"
     goal_checker_plugins: ["goal_checker"]
@@ -209,7 +210,7 @@ controller_server:
 
     # Eski denetleyici (yuklenmiyor, geri donus icin saklandi)
     FollowPath:
-      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      plugin: "rover_planlayici/DonusluTakip"   # RPP + kesin yon degisimi (2026-12-28)
 
       desired_linear_vel: 1.8           # 2026-12-19 kullanici karari: azami 1.8 m/s (onceki 1.5; arac azami 2.7)
       # Ackermann: egrilik = 2*y/L^2. Arac en dar ~1.6 m donebiliyor; kisa lookahead'de (1.2 m) kucuk
@@ -232,7 +233,7 @@ controller_server:
 
       # Viraj ve hedefe yaklasma: dar virajda yavasla (R < 2.5 m)
       use_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_radius: 2.8   # R < 2.8 m yavaslar: R 2 m -> 1.3 m/s (2026-12-19 kullanici karari, onceki 4.0); hizli sert donuste kayma goruldu
+      regulated_linear_scaling_min_radius: 2.3   # R < 2.3 m yavaslar: tam direksiyonda 1.0 -> 1.2 m/s (2026-12-26 kullanici karari, onceki 2.8); hizli sert donuste kayma goruldu
       regulated_linear_scaling_min_speed: 0.5    # 0.25'te kisa (ozellikle geri) parcalar cok yavasti (2026-12-19)
       use_cost_regulated_linear_velocity_scaling: false
       min_approach_linear_velocity: 0.1   # MK-mini cok dusuk hizda kalkamayabilir
@@ -246,10 +247,10 @@ planner_server:
   ros__parameters:
     use_sim_time: false
     expected_planner_frequency: 1.0
-    planner_plugins: ["GridBased"]   # agaclar bu adi kullaniyor, eklenti degisti
+    planner_plugins: ["GridBased", "Kaba"]   # agaclar bu adi kullaniyor, eklenti degisti
 
     GridBased:
-      plugin: "nav2_smac_planner/SmacPlannerHybrid"
+      plugin: "rover_planlayici/AyriHibrit"   # 2026-12-28: iki Smac ayni surecte birbirini bozuyordu
       downsample_costmap: false
       downsampling_factor: 1
       tolerance: 1.0                       # hedef engelliyse en fazla bu kadar uzagina plan (m)
@@ -262,11 +263,46 @@ planner_server:
       analytic_expansion_ratio: 3.5
       analytic_expansion_max_length: 8.0   # >= 4 x donus yaricapi olmali; 3'te gereksiz ileri/geri (2026-12-18)
       minimum_turning_radius: 2.0          # arac tam kilitte ~1.6 m donebiliyor (kilavuz + RTK olcumu); 1.6'da pay yoktu (2026-12-18)
-      reverse_penalty: 2.0                 # 5'te geri manevra yerine buyuk ileri donguler (25-33 m yol), RPP ile 2 (2026-12-18)
+      reverse_penalty: 4.0                 # 2026-12-28: 2 -> 4, arkadaki hedefe butun yolu geri gidiyordu. 5'te geri manevra yerine buyuk ileri donguler (25-33 m yol), RPP ile 2 (2026-12-18)
       change_penalty: 4.0                  # donus yonu degisim cezasi (ondalikli yazilmali). 0.2'de kisa ileri-geri zikzak: 155 saha
                                            # isteginde yon degisimi 142 -> 59, yol +%1 (2026-12-19)
       non_straight_penalty: 1.2
       cost_penalty: 3.0                    # 2'de planlar duvar dibinden geciyordu (2026-12-17)
+      retrospective_penalty: 0.015
+      lookup_table_size: 20.0
+      cache_obstacle_heuristic: false
+      debug_visualizations: false
+      use_quadratic_cost_penalty: false
+      downsample_obstacle_heuristic: true
+      allow_primitive_interpolation: false
+      smooth_path: true
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
+        do_refinement: true
+        refinement_num: 2
+
+    # 2026-12-28: engelin cevresinden uzun dolasan ayakta ince arama 1M adim sinirina takiliyor (~4 s, bosa); 40 cm hucreyle bulunuyor
+    Kaba:
+      plugin: "rover_planlayici/AyriHibrit"   # 2026-12-28: iki Smac ayni surecte birbirini bozuyordu
+      downsample_costmap: true
+      downsampling_factor: 2
+      tolerance: 1.0
+      allow_unknown: true
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      max_planning_time: 4.0
+      motion_model_for_search: "REEDS_SHEPP"
+      angle_quantization_bins: 72
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 8.0
+      minimum_turning_radius: 2.0
+      reverse_penalty: 4.0
+      change_penalty: 4.0
+      non_straight_penalty: 1.2
+      cost_penalty: 3.0
       retrospective_penalty: 0.015
       lookup_table_size: 20.0
       cache_obstacle_heuristic: false
@@ -300,7 +336,13 @@ global_costmap:
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
       footprint_padding: 0.10     # plan engelden en az 10 cm (20 cm hucreyle dar yer ~1.4 m); 0.18de ~1.5 m istiyordu (kullanici, 2026-12-21)
       # Kayitli saha haritasi (geo_map) + OAK derinlik engelleri (oak_scan) + sisirme (2026-12-17)
-      plugins: ["static_layer", "obstacle_layer", "kapali_layer", "inflation_layer"]
+      plugins: ["static_layer", "bolge_pay_layer", "obstacle_layer", "kapali_layer", "inflation_layer"]
+
+      # Arac girilmez bolge payinin icinde kaldiysa cevresinde (1.5 m) payi acar; bolgenin kendisi kapali kalir.
+      # static_layer'dan hemen sonra olmali (rover_bt, 2026-12-26)
+      bolge_pay_layer:
+        plugin: "rover_bt/BolgePayLayer"
+        yaricap: 1.5
 
       # Ust uste reddedilen dar yeri 10 s kapatir, planlayici baska yol arar (rover_bt, 2026-12-21)
       kapali_layer:
@@ -330,7 +372,8 @@ global_costmap:
           raytrace_max_range: 6.0     # bos gorulen alani 6 m'ye kadar temizle
           # Kamera kor bolgesi: lens on direkte (x 0.64, yerden 0.40 m), egim yok. Alcak engel
           # x ~1.3 m'den yakinda goruntuden cikar -> orada temizleme yapma, hatirlansin.
-          raytrace_min_range: 0.8     # 1.3'te kor bolgedeki gurultu engeli silinmiyor, 'Starting point in lethal space' (2026-12-18)
+          sensor_frame: kutu_link   # isin kameranin yerinden cikar; base_link'ten cikinca gorulmeyen yan duvar siliniyordu (2026-12-28)
+          raytrace_min_range: 0.2   # kameradan; base_link'ten 0.8'di     # 1.3'te kor bolgedeki gurultu engeli silinmiyor, 'Starting point in lethal space' (2026-12-18)
           min_obstacle_height: -10.0  # yukseklik suzmesi oak_scan'de (zeminden 0.12..1.2 m)
           max_obstacle_height: 10.0
           expected_update_rate: 1.0   # 1 s tarama gelmezse costmap "guncel degil" uyarisi
@@ -350,11 +393,11 @@ local_costmap:
       global_frame: odom
       robot_base_frame: base_link
       update_frequency: 5.0
-      publish_frequency: 2.0
+      publish_frequency: 10.0        # 2026-12-28: 2 -> her guncellemede (5 Hz); 5.0 yazinca olcumde 3 Hz cikiyordu
       rolling_window: true
       width: 12
       height: 12
-      resolution: 0.1
+      resolution: 0.05              # 2026-12-28: 0.1 -> 0.05, 1.0-1.1 m aralik 10 cm hucrede kapali gorunuyordu
       track_unknown_space: false
       always_send_full_costmap: true
       footprint: "[[0.77, 0.32], [0.77, -0.32], [-0.17, -0.32], [-0.17, 0.32]]"
@@ -375,7 +418,8 @@ local_costmap:
           obstacle_max_range: 5.0
           obstacle_min_range: 0.0
           raytrace_max_range: 6.0
-          raytrace_min_range: 0.8     # kor bolge, bkz. global_costmap
+          sensor_frame: kutu_link   # isin kameranin yerinden cikar; base_link'ten cikinca gorulmeyen yan duvar siliniyordu (2026-12-28)
+          raytrace_min_range: 0.2   # kameradan; base_link'ten 0.8'di     # kor bolge, bkz. global_costmap
           min_obstacle_height: -10.0
           max_obstacle_height: 10.0
           expected_update_rate: 1.0
@@ -430,7 +474,7 @@ velocity_smoother:
     max_velocity: [1.8, 0.0, 1.0]      # ileri en fazla 1.8 m/s
     min_velocity: [-1.2, 0.0, -1.0]    # geri en fazla 1.2 m/s (2026-12-19 kullanici karari, onceki 0.5; arkada sensor yok)
 
-    max_accel: [0.5, 0.0, 1.5]         # hizlanma 1.0 -> 0.5 m/s2 (2026-12-25 kullanici karari)
+    max_accel: [0.8, 0.0, 1.5]         # hizlanma 0.5 -> 0.8 m/s2 (2026-12-26 kullanici karari; 25'inde 1.0 -> 0.5)
     max_decel: [-1.5, 0.0, -1.5]       # 1.8 m/s hizdan durma ~1.1 m, geri 1.2 m/s hizdan ~0.5 m
 
     deadband_velocity: [0.0, 0.0, 0.0]
