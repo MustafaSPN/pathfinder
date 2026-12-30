@@ -114,7 +114,8 @@ controller_server:
       plugin: "nav2_controller::SimpleProgressChecker"
       # 0.1 m / 30 s'de cusp etrafinda gidip gelen arac ilerliyor sayiliyordu (72 s, 2026-12-18)
       required_movement_radius: 1.0
-      movement_time_allowance: 10.0   # takilinca o anki konumdan erken yeniden plan
+      movement_time_allowance: 15.0   # 2026-12-30: 10 -> 15, cok hamleli donusun ortasinda "ilerlemiyor" deyip bastan ciziyordu
+      # takilinca o anki konumdan erken yeniden plan
 
     goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
@@ -210,15 +211,16 @@ controller_server:
 
     # Eski denetleyici (yuklenmiyor, geri donus icin saklandi)
     FollowPath:
+      egrilik_duzelt: true
       plugin: "rover_planlayici/DonusluTakip"   # RPP + kesin yon degisimi (2026-12-28)
 
       desired_linear_vel: 1.8           # 2026-12-19 kullanici karari: azami 1.8 m/s (onceki 1.5; arac azami 2.7)
       # Ackermann: egrilik = 2*y/L^2. Arac en dar ~1.6 m donebiliyor; kisa lookahead'de (1.2 m) kucuk
       # sapmada bile direksiyon tam kilide gidip arac daire ciziyordu (saha kaydi 2026-12-17).
       use_velocity_scaled_lookahead_dist: true
-      lookahead_time: 2.0                # 1.5 m/s -> 3.0 m (max_lookahead_dist)
-      min_lookahead_dist: 2.0
-      max_lookahead_dist: 3.0
+      lookahead_time: 1.2                # 1.5 m/s -> 3.0 m (max_lookahead_dist)
+      min_lookahead_dist: 1.5
+      max_lookahead_dist: 2.2
       transform_tolerance: 1.0
       # 10 m'de RPP, ayni yerden gecen geri ve ileri parcalari karistiriyordu: plan "35 cm geri, sonra ileri"
       # iken geri kismi atlayip engele yoneliyor, duruyordu (saha + sanal arac, 2026-12-18)
@@ -245,9 +247,12 @@ controller_server:
 
 planner_server:
   ros__parameters:
+    rover_dar_once: true
+    rover_az_hamle: true
+    rover_kor_ceza: 0.0
     use_sim_time: false
     expected_planner_frequency: 1.0
-    planner_plugins: ["GridBased", "Kaba"]   # agaclar bu adi kullaniyor, eklenti degisti
+    planner_plugins: ["GridBased", "Ince", "Kaba"]   # agaclar bu adi kullaniyor, eklenti degisti
 
     GridBased:
       plugin: "rover_planlayici/AyriHibrit"   # 2026-12-28: iki Smac ayni surecte birbirini bozuyordu
@@ -285,6 +290,42 @@ planner_server:
         refinement_num: 2
 
     # 2026-12-28: engelin cevresinden uzun dolasan ayakta ince arama 1M adim sinirina takiliyor (~4 s, bosa); 40 cm hucreyle bulunuyor
+    Ince:                                  # 2026-12-30: dar yer; cevrede 5 cm arama (rota yoksa), 8 m sonrasi asagidaki ayarlarla genel plan
+      plugin: "rover_planlayici/Ince"   # 2026-12-28: iki Smac ayni surecte birbirini bozuyordu
+      downsample_costmap: false
+      downsampling_factor: 1
+      tolerance: 1.0                       # hedef engelliyse en fazla bu kadar uzagina plan (m)
+      allow_unknown: true                  # harita disi alan serbest (eskisi gibi)
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      max_planning_time: 2.0                # cikistan hedefe arama (2026-12-30: 4 -> 2)
+      motion_model_for_search: "REEDS_SHEPP"  # ileri + geri; yalniz ileri icin "DUBIN"
+      angle_quantization_bins: 72
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 8.0   # >= 4 x donus yaricapi olmali; 3'te gereksiz ileri/geri (2026-12-18)
+      minimum_turning_radius: 2.0          # arac tam kilitte ~1.6 m donebiliyor (kilavuz + RTK olcumu); 1.6'da pay yoktu (2026-12-18)
+      reverse_penalty: 4.0                 # 2026-12-28: 2 -> 4, arkadaki hedefe butun yolu geri gidiyordu. 5'te geri manevra yerine buyuk ileri donguler (25-33 m yol), RPP ile 2 (2026-12-18)
+      change_penalty: 4.0                  # donus yonu degisim cezasi (ondalikli yazilmali). 0.2'de kisa ileri-geri zikzak: 155 saha
+                                           # isteginde yon degisimi 142 -> 59, yol +%1 (2026-12-19)
+      non_straight_penalty: 1.2
+      cost_penalty: 3.0                    # 2'de planlar duvar dibinden geciyordu (2026-12-17)
+      retrospective_penalty: 0.015
+      lookup_table_size: 20.0
+      cache_obstacle_heuristic: false
+      debug_visualizations: false
+      use_quadratic_cost_penalty: false
+      downsample_obstacle_heuristic: true
+      allow_primitive_interpolation: false
+      smooth_path: true
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
+        do_refinement: true
+        refinement_num: 2
+
+    # 2026-12-28: engelin cevresinden uzun dolasan ayakta ince arama 1M adim sinirina takiliyor (~4 s, bosa); 40 cm hucreyle bulunuyor
     Kaba:
       plugin: "rover_planlayici/AyriHibrit"   # 2026-12-28: iki Smac ayni surecte birbirini bozuyordu
       downsample_costmap: true
@@ -293,7 +334,7 @@ planner_server:
       allow_unknown: true
       max_iterations: 1000000
       max_on_approach_iterations: 1000
-      max_planning_time: 4.0
+      max_planning_time: 2.0                # 2026-12-30: 4 -> 2, dar yerde hep bosa ariyordu
       motion_model_for_search: "REEDS_SHEPP"
       angle_quantization_bins: 72
       analytic_expansion_ratio: 3.5
@@ -357,7 +398,7 @@ global_costmap:
       # OAK derinlik -> /oak/scan (oak_scan, frame base_link). inf = goruldu/bos (temizler),
       # NaN = gorulmedi (dokunulmaz). Zemin ve govde oak_scan'de elenir.
       obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
+        plugin: "rover_bt/KayanEngelLayer"   # 2026-12-29: ObstacleLayer + konum kayinca izler aracla birlikte tasinir
         enabled: true
         footprint_clearing_enabled: true
         observation_sources: oak

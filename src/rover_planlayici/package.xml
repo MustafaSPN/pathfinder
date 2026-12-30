@@ -11,7 +11,10 @@
   <depend>nav2_core</depend>
   <depend>nav2_costmap_2d</depend>
   <depend>nav2_smac_planner</depend>
+  <depend>nav2_msgs</depend>
   <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>tf2</depend>
   <depend>geometry_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>pluginlib</depend>

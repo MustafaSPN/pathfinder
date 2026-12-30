@@ -3,5 +3,8 @@
     <class name="rover_planlayici/AyriHibrit" type="rover_planlayici::AyriHibrit" base_class_type="nav2_core::GlobalPlanner">
       <description>Ayni surecte birden cok SmacPlannerHybrid: tablolar karismaz, hedefe varmayan rota reddedilir</description>
     </class>
+    <class name="rover_planlayici/Ince" type="rover_planlayici::Ince" base_class_type="nav2_core::GlobalPlanner">
+      <description>Dar yer: aracin cevresinde 5 cm arama, sonrasi genel plan</description>
+    </class>
   </library>
 </class_libraries>

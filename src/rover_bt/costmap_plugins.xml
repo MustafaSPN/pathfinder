@@ -6,5 +6,8 @@
     <class name="rover_bt/BolgePayLayer" type="rover_bt::BolgePayLayer" base_class_type="nav2_costmap_2d::Layer">
       <description>Arac girilmez bolge payina girdiyse cevresindeki payi gecilebilir yapar, rota oradan cikar</description>
     </class>
+    <class name="rover_bt/KayanEngelLayer" type="rover_bt::KayanEngelLayer" base_class_type="nav2_costmap_2d::Layer">
+      <description>Konum duzeltmesi kayinca aracin yakinindaki kamera izlerini aracla birlikte tasiyan ObstacleLayer</description>
+    </class>
   </library>
 </class_libraries>

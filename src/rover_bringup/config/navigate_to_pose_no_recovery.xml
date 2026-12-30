@@ -1,5 +1,5 @@
 <!-- 2026-12-17: kamera dar acili (~70 derece): costmap tamamen silinirse aracin yanindaki (gorus disi)
-     engeller unutulur. Temizleme yalniz aracin 3 m disinda (ClearCostmapExceptRegion). -->
+     engeller unutulur. Temizleme yalniz aracin 3 m disinda (ClearCostmapExceptRegion; reset_distance kenar uzunlugu, 6.0 = her yone 3 m, 2026-12-29). -->
 <!-- 2026-12-18: plan yalniz yol gecersizlesince (engel) ya da hedef degisince yeniden hesaplanir
      (Nav2 navigate_w_replanning_only_if_path_becomes_invalid). Her saniye yeniden planlamada Smac dar
      manevrada ileri/geri cozumu degistiriyor, MPPI 166 kez yon degistirmek istedi. -->
@@ -21,13 +21,13 @@
               </ReactiveSequence>
               <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
             </Fallback>
-            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="6.0"/>
           </RecoveryNode>
         </RateController>
         <RecoveryNode number_of_retries="1" name="FollowPath">
           <FollowPath path="{path}" controller_id="FollowPath"/>
           <Sequence name="ReplanAfterFollowFail">
-            <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+            <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="6.0"/>
             <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased"/>
           </Sequence>
         </RecoveryNode>
@@ -36,8 +36,8 @@
         <GoalUpdated/>
         <RoundRobin name="RecoveryActions">
           <Sequence name="ClearingActions">
-            <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
-            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+            <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="6.0"/>
+            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="6.0"/>
           </Sequence>
           <!-- Spin yok (Ackermann yerinde donemez, MK-mini 2026-12-16) -->
           <BackUp backup_dist="0.5" backup_speed="0.15"/>

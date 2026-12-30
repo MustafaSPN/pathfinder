@@ -4,7 +4,8 @@
    and it also has recovery actions specific to planning / control as well as general system issues.
 -->
 <!-- 2026-12-17: kamera dar acili (~70 derece): costmap tamamen silinirse aracin yanindaki (gorus disi)
-     engeller unutulur. Temizleme yalniz aracin 3 m disinda (ClearCostmapExceptRegion). -->
+     engeller unutulur. Temizleme yalniz aracin 3 m disinda (ClearCostmapExceptRegion; reset_distance kenar uzunlugu, 6.0 = her yone 3 m, 2026-12-29).
+     Genel haritada 14.0 = 7 m (2026-12-30): cam pano silinince rota icinden ciziliyordu. -->
 <!-- 2026-12-18: plan yalniz yol gecersizlesince (engel) ya da hedef degisince yeniden hesaplanir
      (Nav2 navigate_w_replanning_only_if_path_becomes_invalid). Her saniye yeniden planlamada Smac dar
      manevrada ileri/geri cozumu degistiriyor, MPPI 166 kez yon degistirmek istedi. -->
@@ -16,7 +17,9 @@
     <RecoveryNode number_of_retries="14" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="5.0">  <!-- 2026-12-28: 2 -> 5, engel 0.3 s erken gorulur; onay sayiyla degil sureyle -->
-          <RecoveryNode number_of_retries="2" name="ComputePathThroughPoses">
+          <!-- 2026-12-29: temizlemenin cevabi 20 ms icinde gelmiyor, adim hep basarisiz sayiliyordu (kayitlarda 146/150);
+               server_timeout 500 ms. Simdi yeniden deneme gercekten calisir: 2 -> 1, arac bosuna uzun beklemesin -->
+          <RecoveryNode number_of_retries="1" name="ComputePathThroughPoses">
             <!-- 2026-12-18: gecilen nokta her saniye silinir (eskiden yalniz yeniden planlarken: nokta cok
                  geride kaldiysa silinmiyor, plan oraya geri donuyordu).
                  2026-12-19: nokta gecilince yeniden planlanmaz (YeniHedef), eldeki yol sonrakilerden geciyor;
@@ -45,6 +48,7 @@
                   <SerbestYon goals="{goals}" cikti="{plan_goals}" kazanc="1.0"/>
                   <Fallback>  <!-- 2026-12-28: ince arama adim sinirina takilirsa kaba (40 cm) arama -->
                     <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="GridBased"/>
+                    <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Ince"/>
                     <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Kaba"/>
                   </Fallback>
                   <YolTemizle path="{path}"/>
@@ -52,7 +56,7 @@
               </Fallback>
             </ReactiveSequence>
             <Sequence>
-              <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
+              <ClearCostmapExceptRegion name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_except_global_costmap" reset_distance="14.0" server_timeout="500"/>
               <!-- rover_bt: gecici kapatilan dar yer tek yolsa geri ac (2026-12-21) -->
               <KapaliAc/>
               <!-- rota yoksa sebebi kapali nokta mi -->
@@ -70,6 +74,7 @@
               <SerbestYon goals="{goals}" cikti="{plan_goals}" kazanc="1.0"/>
               <Fallback>  <!-- 2026-12-28: ince arama adim sinirina takilirsa kaba (40 cm) arama -->
                 <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="GridBased"/>
+                <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Ince"/>
                 <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Kaba"/>
               </Fallback>
               <YolTemizle path="{path}"/>
@@ -81,13 +86,14 @@
               <!-- rover_bt 2026-12-21: BackUp kayip engele 17 cm'ye giriyor, plan cizilemiyordu; GeriKac 18 cm'de kalir -->
               <ForceSuccess><GeriKac mesafe="0.9" hiz="0.8"/></ForceSuccess>
               <ForceSuccess><SinirdanCik mesafe="1.2" hiz="0.5"/></ForceSuccess>
-              <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
+              <ClearCostmapExceptRegion name="ClearLocalCostmap-Context" service_name="local_costmap/clear_except_local_costmap" reset_distance="6.0" server_timeout="500"/>
               <Sequence>
                 <RecoveryNode number_of_retries="2" name="ReplanAfterFollowFail-Plan">
                   <Sequence>
                     <SerbestYon goals="{goals}" cikti="{plan_goals}" kazanc="1.0"/>
                     <Fallback>  <!-- 2026-12-28: ince arama adim sinirina takilirsa kaba (40 cm) arama -->
                       <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="GridBased"/>
+                      <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Ince"/>
                       <ComputePathThroughPoses goals="{plan_goals}" path="{path}" planner_id="Kaba"/>
                     </Fallback>
                   </Sequence>
@@ -106,10 +112,11 @@
         <GoalUpdated/>
         <RoundRobin name="RecoveryActions">
           <SinirdanCik mesafe="1.2" hiz="0.5"/>
-          <Sequence name="ClearingActions">
-            <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="3.0"/>
-            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="3.0"/>
-          </Sequence>
+          <!-- 2026-12-29: ForceFailure = temizle ve hemen GeriKac dene (eskiden sure asimi yuzunden zaten boyleydi) -->
+          <ForceFailure><Sequence name="ClearingActions">
+            <ClearCostmapExceptRegion name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_except_local_costmap" reset_distance="6.0" server_timeout="500"/>
+            <ClearCostmapExceptRegion name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_except_global_costmap" reset_distance="14.0" server_timeout="500"/>
+          </Sequence></ForceFailure>
           <!-- Spin yok (Ackermann yerinde donemez, MK-mini 2026-12-16) -->
           <GeriKac mesafe="0.5" hiz="0.8"/>
           <Wait wait_duration="1"/>  <!-- 2026-12-26: 5 -> 1 s; toplam sabir kisalmasin diye deneme 6 -> 14 -->
